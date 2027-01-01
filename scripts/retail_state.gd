@@ -4,8 +4,9 @@ signal changed
 const Catalog = preload("res://scripts/catalog.gd")
 const CASE_SIZE := 12
 const CAPACITY := 12
-const SAVE_VERSION := 4
+const SAVE_VERSION := 5
 const CLERK_WAGE := 1800
+const TILL_FLOAT := 20000
 # Legacy first-product constants/accessor retain the original regression contract.
 const UNIT_COST := 70
 const PRICE := 149
@@ -39,6 +40,12 @@ var clerk_hired := false
 var missed_stock := 0
 var missed_price := 0
 var missed_wait := 0
+var till_open := false
+var till_cash := 0
+var cash_sales := 0
+var card_sales := 0
+var cash_refunds := 0
+var satisfaction := 0
 
 func _init() -> void:
 	for product in Catalog.IDS:
@@ -72,6 +79,14 @@ static func _migrate(data: Dictionary) -> Dictionary:
 		data.missed_stock = 0
 		data.missed_price = 0
 		data.missed_wait = 0
+	if version < 5:
+		data.till_open = false
+		data.till_cash = 0
+		# Older sales predate the drawer split, so they count as cash.
+		data.cash_sales = int(data.get("revenue", 0))
+		data.card_sales = 0
+		data.cash_refunds = 0
+		data.satisfaction = 0
 	data.version = SAVE_VERSION
 	return data
 
@@ -174,13 +189,86 @@ func checkout(id: int) -> bool:
 	if not orders.has(id):
 		return false
 	var order: Dictionary = orders[id]
-	orders.erase(id)
-	var quantity := int(order.quantity)
-	var total := quantity * int(order.unit_price)
-	cash += total
-	revenue += total
-	cost_of_goods += quantity * int(order.unit_cost)
+	return settle_orders([id], int(order.quantity) * int(order.unit_price), "cash")
+
+## Charge `charged` cents for these orders. A coupon may lower the shelf total, never raise it.
+func settle_orders(ids: Array, charged: int, method: String) -> bool:
+	if method != "cash" and method != "card":
+		return false
+	var shelf := 0
+	var cost := 0
+	var quantity := 0
+	for id in ids:
+		if not orders.has(id):
+			return false
+		var order: Dictionary = orders[id]
+		shelf += int(order.quantity) * int(order.unit_price)
+		cost += int(order.quantity) * int(order.unit_cost)
+		quantity += int(order.quantity)
+	if charged < 0 or charged > shelf or ids.is_empty():
+		return false
+	for id in ids:
+		orders.erase(id)
+	cash += charged
+	revenue += charged
+	cost_of_goods += cost
 	sold += quantity
+	if method == "cash":
+		cash_sales += charged
+		if till_open:
+			till_cash += charged
+	else:
+		card_sales += charged
+	changed.emit()
+	return true
+
+func open_till() -> bool:
+	if till_open:
+		return false
+	till_open = true
+	if till_cash == 0 and cash_sales == 0 and cash_refunds == 0:
+		till_cash = TILL_FLOAT
+	changed.emit()
+	return true
+
+func close_till() -> bool:
+	if not till_open:
+		return false
+	till_open = false
+	changed.emit()
+	return true
+
+func expected_till() -> int:
+	if till_cash == 0 and cash_sales == 0 and cash_refunds == 0 and not till_open:
+		return 0
+	return TILL_FLOAT + cash_sales - cash_refunds
+
+func refund_last(lines: Array, charged: int, method: String) -> bool:
+	if charged <= 0 or lines.is_empty():
+		return false
+	var quantity := 0
+	var cost := 0
+	for line in lines:
+		var product := str(line.product)
+		if not stocks.has(product) or int(stocks[product]) + int(line.quantity) > CAPACITY:
+			return false
+		quantity += int(line.quantity)
+		cost += int(line.quantity) * int(Catalog.PRODUCTS[product].cost)
+	if cash < charged or revenue < charged or sold < quantity or cost_of_goods < cost:
+		return false
+	for line in lines:
+		stocks[str(line.product)] += int(line.quantity)
+	cash -= charged
+	revenue -= charged
+	cost_of_goods -= cost
+	sold -= quantity
+	if method == "cash":
+		cash_sales -= charged
+		cash_refunds += charged
+		if till_open:
+			till_cash -= charged
+	else:
+		card_sales -= charged
 	changed.emit()
 	return true
 
@@ -235,10 +323,13 @@ func daily_report() -> Dictionary:
 		"gross_profit": revenue - cost_of_goods, "purchases": purchases,
 		"cash": cash, "cash_change": cash - opening_cash, "sold": sold, "walkouts": walkouts,
 		"wages": wages, "missed_stock": missed_stock, "missed_price": missed_price, "missed_wait": missed_wait,
-		"clerk_hired": clerk_hired}
+		"clerk_hired": clerk_hired, "till_open": till_open, "till_cash": till_cash,
+		"cash_sales": cash_sales, "card_sales": card_sales, "cash_refunds": cash_refunds,
+		"expected_till": expected_till(), "satisfaction": satisfaction}
 
 func close_store() -> Dictionary:
 	is_open = false
+	till_open = false
 	for id in orders.keys():
 		return_unpaid(id)
 	last_report = daily_report()
@@ -260,6 +351,12 @@ func next_day() -> bool:
 	missed_stock = 0
 	missed_price = 0
 	missed_wait = 0
+	till_open = false
+	till_cash = 0
+	cash_sales = 0
+	card_sales = 0
+	cash_refunds = 0
+	satisfaction = 0
 	last_report = {}
 	changed.emit()
 	return true
@@ -279,7 +376,9 @@ func save_data() -> Dictionary:
 		"incoming": incoming, "incoming_product": incoming_product,
 		"delivery_seconds": delivery_seconds, "day_closed": not last_report.is_empty(),
 		"wages": wages, "clerk_hired": clerk_hired, "missed_stock": missed_stock,
-		"missed_price": missed_price, "missed_wait": missed_wait}
+		"missed_price": missed_price, "missed_wait": missed_wait,
+		"till_open": till_open, "till_cash": till_cash, "cash_sales": cash_sales,
+		"card_sales": card_sales, "cash_refunds": cash_refunds, "satisfaction": satisfaction}
 
 static func _whole(value: Variant, minimum: int, maximum: int) -> bool:
 	return (typeof(value) == TYPE_INT or typeof(value) == TYPE_FLOAT) and is_finite(float(value)) and float(value) == floorf(float(value)) and value >= minimum and value <= maximum
@@ -317,6 +416,13 @@ func apply_save(data: Variant) -> String:
 		return "Hired clerk is missing the day's wage."
 	if int(data.cash) != int(data.opening_cash) + int(data.revenue) - int(data.purchases) - int(data.wages):
 		return "Save cash does not reconcile."
+	for field in ["till_cash", "cash_sales", "card_sales", "cash_refunds"]:
+		if not _whole(data.get(field), 0, 9000000000000):
+			return "Invalid till field: " + field
+	if not data.get("till_open") is bool or not _whole(data.get("satisfaction"), -1000000, 1000000):
+		return "Invalid register state."
+	if int(data.cash_sales) + int(data.card_sales) != int(data.revenue):
+		return "Register sales do not match revenue."
 	if not data.get("stocks") is Dictionary or not data.get("prices") is Dictionary or data.stocks.size() != Catalog.IDS.size() or data.prices.size() != Catalog.IDS.size():
 		return "Invalid product inventory."
 	var saved_stocks: Dictionary = {}
@@ -359,6 +465,12 @@ func apply_save(data: Variant) -> String:
 	missed_stock = int(data.missed_stock)
 	missed_price = int(data.missed_price)
 	missed_wait = int(data.missed_wait)
+	till_open = false
+	till_cash = int(data.till_cash)
+	cash_sales = int(data.cash_sales)
+	card_sales = int(data.card_sales)
+	cash_refunds = int(data.cash_refunds)
+	satisfaction = int(data.satisfaction)
 	orders.clear()
 	is_open = false
 	last_report = daily_report() if data.day_closed else {}

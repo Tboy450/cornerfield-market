@@ -3,11 +3,11 @@ extends RefCounted
 ## Day 1 keeps the tutorial shopper loop in the store scene.
 const Catalog = preload("res://scripts/catalog.gd")
 const PROFILES := [
-	{"name": "Mara", "shirt": "b85c38", "wants": ["beans", "oats"], "markup": 0.25, "patience": 42.0},
-	{"name": "Ellis", "shirt": "3d6b4f", "wants": ["soap"], "markup": 0.0, "patience": 36.0},
-	{"name": "Jun", "shirt": "3f5f8a", "wants": ["honey", "beans"], "markup": 0.45, "patience": 48.0},
-	{"name": "Priya", "shirt": "8a4f72", "wants": ["oats", "soap"], "markup": 0.15, "patience": 40.0},
-	{"name": "Tomas", "shirt": "6a6238", "wants": ["beans"], "markup": 0.05, "patience": 34.0},
+	{"name": "Mara", "shirt": "b85c38", "wants": ["beans", "oats"], "markup": 0.25, "patience": 42.0, "card": false, "coupon": false, "asks_card": false},
+	{"name": "Ellis", "shirt": "3d6b4f", "wants": ["soap"], "markup": 0.0, "patience": 36.0, "card": true, "coupon": false, "asks_card": true},
+	{"name": "Jun", "shirt": "3f5f8a", "wants": ["honey", "beans"], "markup": 0.45, "patience": 48.0, "card": false, "coupon": false, "asks_card": false},
+	{"name": "Priya", "shirt": "8a4f72", "wants": ["oats", "soap"], "markup": 0.15, "patience": 40.0, "card": true, "coupon": true, "asks_card": true},
+	{"name": "Tomas", "shirt": "6a6238", "wants": ["beans"], "markup": 0.05, "patience": 34.0, "card": false, "coupon": false, "asks_card": true},
 ]
 
 static func profile(choice: int) -> Dictionary:

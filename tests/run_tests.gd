@@ -10,6 +10,7 @@ const PackagingTests = preload("res://tests/packaging_tests.gd")
 const RouteTests = preload("res://tests/route_tests.gd")
 const WalkTests = preload("res://tests/walk_tests.gd")
 const TrafficTests = preload("res://tests/traffic_tests.gd")
+const PosTests = preload("res://tests/pos_tests.gd")
 var failures: Array[String] = []
 var checks := 0
 
@@ -127,7 +128,7 @@ func _run() -> void:
 	world.player.position = Vector3(-9, 0.3, -7)
 	check(not world.perform_action("checkout"), "Out-of-range register action is rejected")
 	world.player.position = Vector3(3.7, 0.3, 6.2)
-	check(world.perform_action("checkout"), "Nearby player can complete the shopper's sale")
+	check(PosTests.finish_sale(world), "Nearby player can complete the shopper's sale")
 	check(not world.perform_action("checkout") and world.state.revenue == 149, "Repeated register interaction cannot duplicate a sale")
 	world.state.close_store()
 	for index in range(300):
@@ -166,6 +167,8 @@ func _run() -> void:
 	WalkTests.scene_checks(world, check, test_directory)
 	TrafficTests.run(check, test_directory)
 	TrafficTests.scene_checks(world, check, test_directory)
+	PosTests.run(check, test_directory)
+	PosTests.scene_checks(world, check, test_directory)
 	var result = {"passed": failures.is_empty(), "checks": checks, "failures": failures,
 		"checkout": checkout, "shelf": shelf, "shell": shell,
 		"scope": "Headless engine import, physics and retail loop; human playtesting and multiplayer remain pending."}

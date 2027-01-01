@@ -10,6 +10,8 @@ const Guide = preload("res://scripts/first_day_guide.gd")
 const Foldable = preload("res://scripts/foldable_panel.gd")
 const Routes = preload("res://scripts/store_routes.gd")
 const Neighborhood = preload("res://scripts/neighborhood.gd")
+const Pos = preload("res://scripts/pos_session.gd")
+const PosPanel = preload("res://scripts/pos_panel.gd")
 const UNIT := 0.28
 const PRICE_TAG_WIDTH := 0.26
 ## Gondola centres (x, z) in metres; every catalog home shelf must be one of them.
@@ -60,6 +62,10 @@ var clerk_path: Array[Vector3] = []
 var clerk_goal := ""
 var clerk_case: Node3D
 var staff_sign: Label3D
+var pos = Pos.new()
+var pos_panel: CanvasLayer
+var pos_open := false
+var last_sale: Dictionary = {}
 var persistence_enabled := true
 var save_path := Saves.DEFAULT_PATH
 var save_countdown := -1.0
@@ -104,6 +110,9 @@ func _ready() -> void:
 	pause_menu.load_requested.connect(_menu_load)
 	pause_menu.quit_requested.connect(_quit_game)
 	pause_menu.settings_changed.connect(_settings_changed)
+	pos_panel = PosPanel.new()
+	pos_panel.setup(self)
+	add_child(pos_panel)
 	_apply_settings()
 	if persistence_enabled:
 		get_tree().auto_accept_quit = false
@@ -249,7 +258,7 @@ func _build_fixtures() -> void:
 	_asset("res://assets/generated/checkout.glb", "BlenderCheckout", Vector3(5, 0.28, 6.5))
 	_collider("CheckoutCabinet", Vector3(5, 0.77, 6.5), Vector3(1.176, 0.98, 2.408))
 	_collider("BaggingReturn", Vector3(6.106, 1.184, 5.884), Vector3(0.896, 0.0784, 1.176))
-	targets.append({"id": "checkout", "at": Vector3(4.55, 1.4, 6.0), "label": "Complete customer's purchase"})
+	targets.append({"id": "checkout", "at": Vector3(4.55, 1.4, 6.0), "label": "Use Checkout 01"})
 	_sign("CHECKOUT 01", Vector3(5, 2.5, 6.3), 44, 0.005)
 	register_display = _sign("READY", Vector3(4.776, 1.753, 5.754), 28, 0.0009)
 	register_display.outline_size = 0
@@ -368,6 +377,13 @@ func _refresh() -> void:
 			target.label = "Stock " + Catalog.PRODUCTS[target.product].name
 		elif target.id == "staff":
 			target.label = "Clerk already on shift" if state.clerk_hired else "Hire stock clerk for " + _money(state.CLERK_WAGE)
+		elif target.id == "checkout":
+			if not state.till_open:
+				target.label = "Open the register till"
+			elif pos_open:
+				target.label = "Scan the next item"
+			else:
+				target.label = "Start the customer's sale"
 	var carried_name = Catalog.PRODUCTS[state.carried_product].short if state.carried > 0 else "—"
 	if state.clerk_hired and state.carried > 0 and clerk_goal.begins_with("shelf:"):
 		carried_name = "Clerk / " + carried_name
@@ -392,13 +408,17 @@ func _refresh() -> void:
 			var at = Vector3(float(Catalog.PRODUCTS[slot_id].shelf_x) - 0.92 + slot * 0.92, 0.28 + 0.71 * UNIT + tier * 2.45 * UNIT, float(Catalog.PRODUCTS[slot_id].shelf_z) + 0.12)
 			_product_visual(product, at)
 	register_display.text = "READY"
-	if state.orders.has(shopper_order):
+	if pos_open:
+		register_display.text = "DUE\n" + _money(pos.total())
+	elif state.orders.has(shopper_order):
 		var basket: Dictionary = state.orders[shopper_order]
 		register_display.text = "TOTAL\n" + _money(int(basket.quantity) * int(basket.unit_price))
 	elif state.day > 1:
 		var front = _front_visitor()
 		if not front.is_empty() and front.phase == "waiting_at_checkout":
 			register_display.text = "TOTAL\n" + _money(_basket_total(front))
+	elif not state.till_open:
+		register_display.text = "TILL\nCLOSED"
 	receipt_display.text = last_receipt
 	if is_instance_valid(staff_sign):
 		staff_sign.text = "CLERK ON SHIFT" if state.clerk_hired else "HIRE CLERK\n%s" % _money(state.CLERK_WAGE)
@@ -416,7 +436,12 @@ func _refresh() -> void:
 				_money(summary.purchases), _money(int(summary.get("wages", 0))), _money(summary.cash_change),
 				summary.sold, summary.walkouts, int(summary.get("missed_stock", 0)), int(summary.get("missed_price", 0)),
 				int(summary.get("missed_wait", 0)), _key("next_day")]
+			report.text += "\nCash %s · card %s\nTill %s · help %d" % [
+				_money(int(summary.get("cash_sales", 0))), _money(int(summary.get("card_sales", 0))),
+				_money(int(summary.get("expected_till", 0))), int(summary.get("satisfaction", 0))]
 	report_panel.visible = not report.text.is_empty()
+	if is_instance_valid(pos_panel) and pos_open:
+		pos_panel.refresh()
 	_update_guide()
 
 func _update_guide() -> void:
@@ -447,6 +472,24 @@ func _input(event: InputEvent) -> void:
 		if game_paused and not pause_menu.capture_action.is_empty():
 			# A key-binding capture owns the next key, including Esc to cancel it.
 			pause_menu.capture_key(event)
+			get_viewport().set_input_as_handled()
+		elif pos_open and event.keycode == KEY_ESCAPE:
+			close_pos()
+			get_viewport().set_input_as_handled()
+		elif pos_open and event.keycode in [KEY_E, KEY_SPACE]:
+			pos_scan()
+			get_viewport().set_input_as_handled()
+		elif pos_open and event.keycode == KEY_BACKSPACE:
+			pos_void()
+			get_viewport().set_input_as_handled()
+		elif pos_open and event.keycode == KEY_C:
+			pos_cash()
+			get_viewport().set_input_as_handled()
+		elif pos_open and event.keycode == KEY_K:
+			pos_card()
+			get_viewport().set_input_as_handled()
+		elif pos_open and event.keycode in [KEY_ENTER, KEY_KP_ENTER]:
+			pos_finish()
 			get_viewport().set_input_as_handled()
 		elif event.keycode == KEY_ESCAPE:
 			set_paused(not game_paused)
@@ -579,6 +622,8 @@ func _layout_hud() -> void:
 	var above_prompt: float = logical.y - 132 - guide_panel.get_combined_minimum_size().y
 	guide_panel.position = Vector2(maxf(24, logical.x - 344), maxf(below_report, above_prompt))
 	pause_menu.layout(screen, ui_scale)
+	if is_instance_valid(pos_panel) and pos_open:
+		pos_panel.layout(screen, ui_scale)
 
 func _menu_save() -> void:
 	pause_menu.status.text = "Progress saved." if _save_game() else "Could not save. Current progress remains in memory."
@@ -644,6 +689,8 @@ func _load_game(manual: bool = true) -> bool:
 	shopper_path.clear()
 	arrival_timer = 2.0
 	_clear_visitors()
+	close_pos()
+	last_sale = {}
 	open_seconds = 0.0
 	visit_timer = 1.5
 	_sync_clerk()
@@ -695,16 +742,7 @@ func perform_action(id: String) -> bool:
 			_message("Carrying a case. Stock the marked pantry shelf." if success else "No case ready. %s orders one; delivery takes four seconds." % _key("buy_case"))
 			return success
 		"checkout":
-			if state.day > 1:
-				return _serve_front_visitor()
-			var basket: Dictionary = state.orders.get(shopper_order, {})
-			if shopper_phase == "waiting_at_checkout" and state.checkout(shopper_order):
-				last_receipt = Catalog.PRODUCTS[basket.product].short + "\n" + _money(int(basket.quantity) * int(basket.unit_price))
-				shopper_order = -1
-				_leave_shop()
-				_message("Sale complete: " + last_receipt.replace("\n", " ") + ". Thank you!")
-				return true
-			_message("No customer ready at checkout.")
+			return begin_register_sale()
 		"staff":
 			if state.hire_clerk():
 				_sync_clerk()
@@ -746,6 +784,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		"open_close":
 			if state.is_open:
 				state.close_store()
+				close_pos()
 				if state.day > 1:
 					_dismiss_visitors()
 				elif is_instance_valid(shopper):
@@ -812,7 +851,8 @@ func _walk_to(target: Vector3) -> void:
 
 func _leave_shop() -> void:
 	shopper_phase = "leaving"
-	_walk_to(SHOP_DOOR)
+	if is_instance_valid(shopper):
+		_walk_to(SHOP_DOOR)
 	_refresh()
 
 func simulate(delta: float) -> void:
@@ -857,8 +897,9 @@ func simulate(delta: float) -> void:
 			_message("Customer ready at Checkout 01. %s to serve." % _key("interact"))
 			_refresh()
 		"waiting_at_checkout":
-			shopper_patience -= delta
-			if shopper_patience <= 0:
+			if not pos_open:
+				shopper_patience -= delta
+			if shopper_patience <= 0 and not pos_open:
 				state.cancel(shopper_order)
 				shopper_order = -1
 				_leave_shop()
@@ -1157,8 +1198,9 @@ func _simulate_neighborhood(delta: float) -> void:
 					visitor.phase = "queued"
 					_refresh()
 			"queued", "waiting_at_checkout":
-				visitor.patience -= delta
-				if visitor.patience <= 0.0:
+				if not pos_open:
+					visitor.patience -= delta
+				if visitor.patience <= 0.0 and not pos_open:
 					for order_id in visitor.orders:
 						state.cancel(order_id)
 					visitor.orders.clear()
@@ -1234,4 +1276,167 @@ func _step_clerk(delta: float) -> void:
 		clerk_goal = ""
 	elif clerk_goal == "home":
 		clerk_goal = ""
+
+func _basket_lines() -> Array:
+	var lines: Array = []
+	var ids: Array = []
+	if state.day > 1:
+		var front = _front_visitor()
+		if front.is_empty() or front.phase != "waiting_at_checkout":
+			return lines
+		ids = front.orders
+	elif shopper_phase == "waiting_at_checkout" and state.orders.has(shopper_order):
+		ids = [shopper_order]
+	for order_id in ids:
+		if state.orders.has(order_id):
+			var order: Dictionary = state.orders[order_id]
+			lines.append({"order_id": order_id, "product": order.product, "quantity": order.quantity, "unit_price": order.unit_price})
+	return lines
+
+func begin_register_sale() -> bool:
+	if pos_open:
+		return pos_scan()
+	if not state.till_open:
+		state.open_till()
+		_message("Till open with a %s float. %s again to start the sale." % [_money(state.TILL_FLOAT), _key("interact")])
+		_refresh()
+		return true
+	var lines = _basket_lines()
+	if lines.is_empty():
+		_message("No customer ready at checkout.")
+		return false
+	var customer := "Shopper"
+	var card := false
+	var coupon := false
+	var asks := false
+	if state.day > 1:
+		var front = _front_visitor()
+		customer = str(front.name)
+		var info: Dictionary = Neighborhood.profile(maxi(shopper_choice - 1, 0))
+		for profile in Neighborhood.PROFILES:
+			if profile.name == customer:
+				info = profile
+		card = bool(info.card)
+		coupon = bool(info.coupon)
+		asks = bool(info.asks_card)
+	pos.start(customer, lines, card, coupon, asks)
+	pos_open = true
+	player.controls_enabled = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	pos_panel.show_session()
+	_refresh()
+	_message("Scan each item, then take cash or card.")
+	return true
+
+func pos_scan() -> bool:
+	if not pos_open or not pos.scan_next():
+		return false
+	pos_panel.refresh()
+	_refresh()
+	return true
+
+func pos_void() -> bool:
+	if not pos_open or not pos.void_last():
+		_message("Nothing to void.")
+		return false
+	pos_panel.refresh()
+	return true
+
+func pos_coupon() -> bool:
+	if not pos_open or not pos.apply_coupon():
+		_message("Scan every item before applying a coupon.")
+		return false
+	pos_panel.refresh()
+	_refresh()
+	_message("Coupon %s applied." % pos.COUPON)
+	return true
+
+func pos_cash() -> bool:
+	if not pos_open or not pos.choose_cash():
+		_message("Scan every item before taking payment.")
+		return false
+	pos_panel.refresh()
+	_message("Cash tender %s. Give %s change." % [_money(pos.tender), _money(pos.change_due())])
+	return true
+
+func pos_card() -> bool:
+	if not pos_open or not pos.choose_card():
+		_message("Scan every item before taking payment.")
+		return false
+	pos_panel.refresh()
+	_message("Card approved. Finish the sale.")
+	return true
+
+func pos_change(denom: int) -> bool:
+	if not pos_open or not pos.add_change(denom):
+		_message("That coin or bill would overpay the change.")
+		return false
+	pos_panel.refresh()
+	return true
+
+func pos_finish() -> bool:
+	if not pos_open or not pos.ready_to_finish():
+		_message("Finish needs every item scanned and exact change, or an approved card.")
+		return false
+	var charged = pos.total()
+	var method = pos.pay_method
+	if not state.settle_orders(pos.order_ids(), charged, method):
+		_message("The register could not settle this basket.")
+		return false
+	if pos.asks_card:
+		state.satisfaction += 1 if pos.matched_request() else -1
+	var receipt := PackedStringArray([pos.customer])
+	for line in pos.lines:
+		receipt.append("%s  %s" % [Catalog.PRODUCTS[line.product].short, _money(int(line.quantity) * int(line.unit_price))])
+	if pos.coupon_applied:
+		receipt.append("Coupon -%s" % _money(pos.discount()))
+	receipt.append("%s  %s" % [method.capitalize(), _money(charged)])
+	last_receipt = "\n".join(receipt)
+	last_sale = {"lines": pos.lines.duplicate(true), "charged": charged, "method": method}
+	if state.day > 1:
+		var front = _front_visitor()
+		if not front.is_empty():
+			front.orders.clear()
+			front.phase = "leaving"
+			front.queue_index = -1
+			front.path = _route_from(front.node.position, SHOP_DOOR)
+			_refresh_queue()
+	else:
+		shopper_order = -1
+		_leave_shop()
+	close_pos()
+	_message("Sale complete: %s. Thank you!" % _money(charged))
+	_refresh()
+	return true
+
+func pos_return() -> bool:
+	if pos_open or last_sale.is_empty():
+		_message("No completed sale to return.")
+		return false
+	if state.day > 1 and not _front_visitor().is_empty():
+		_message("Finish the waiting customer before a return.")
+		return false
+	if state.day <= 1 and shopper_phase == "waiting_at_checkout":
+		_message("Finish the waiting customer before a return.")
+		return false
+	if not state.refund_last(last_sale.lines, int(last_sale.charged), str(last_sale.method)):
+		_message("The shelf cannot take that return.")
+		return false
+	last_receipt = "RETURN\n" + _money(int(last_sale.charged))
+	last_sale = {}
+	_message("Return refunded.")
+	_refresh()
+	return true
+
+func close_pos() -> void:
+	if not pos_open and (not is_instance_valid(pos_panel) or not pos_panel.visible):
+		return
+	pos_open = false
+	if is_instance_valid(pos_panel):
+		pos_panel.hide_session()
+	if is_instance_valid(player) and not game_paused and not panel_cursor:
+		player.controls_enabled = true
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	_refresh()
+
 

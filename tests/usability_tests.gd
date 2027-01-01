@@ -2,6 +2,7 @@ extends RefCounted
 const State = preload("res://scripts/retail_state.gd")
 const Saves = preload("res://scripts/save_store.gd")
 const Settings = preload("res://scripts/player_settings.gd")
+const PosTests = preload("res://tests/pos_tests.gd")
 
 static func _key(world, code: Key, global_input: bool = false) -> void:
 	var event = InputEventKey.new()
@@ -149,6 +150,6 @@ static func scene_checks(world, check: Callable, directory: String) -> void:
 			break
 	check.call(world.shopper_product == "soap" and world.shopper_slot == "beans" and world.shopper_phase == "waiting_at_checkout", "Shopper finds reassigned stock and follows its physical shelf route")
 	world.player.position = Vector3(3.7, 0.3, 6.2)
-	check.call(world.perform_action("checkout") and world.state.cash == 48799, "Reassigned product still checks out with its correct price and cost")
+	check.call(PosTests.finish_sale(world) and world.state.cash == 48799, "Reassigned product still checks out with its correct price and cost")
 	world.preferences.values = Settings.DEFAULTS.duplicate()
 	world._apply_settings()

@@ -3,6 +3,7 @@ const State = preload("res://scripts/retail_state.gd")
 const Catalog = preload("res://scripts/catalog.gd")
 const Neighborhood = preload("res://scripts/neighborhood.gd")
 const Saves = preload("res://scripts/save_store.gd")
+const PosTests = preload("res://tests/pos_tests.gd")
 
 static func _stock_all(state) -> void:
 	for product in Catalog.IDS:
@@ -45,7 +46,7 @@ static func run(check: Callable, directory: String) -> void:
 	legacy.cash = 50000
 	legacy.wages = 0
 	var upgraded = State.new()
-	check.call(upgraded.apply_save(legacy).is_empty() and upgraded.save_data().version == 4 and upgraded.wages == 0 and not upgraded.clerk_hired and upgraded.cash == 50000, "Version-3 saves gain empty clerk and miss fields")
+	check.call(upgraded.apply_save(legacy).is_empty() and upgraded.save_data().version == State.SAVE_VERSION and upgraded.wages == 0 and not upgraded.clerk_hired and upgraded.cash == 50000, "Version-3 saves gain empty clerk and miss fields")
 	check.call(state.next_day() == false, "Next day still requires a closed report")
 	state.close_store()
 	check.call(state.last_report.wages == 1800 and state.last_report.missed_price == 1, "Closed report includes wages and walkout reasons")
@@ -96,7 +97,7 @@ static func scene_checks(world, check: Callable, directory: String) -> void:
 	var front_name: String = world._front_visitor().name
 	var revenue_before: int = world.state.revenue
 	world.player.position = Vector3(3.7, 0.3, 6.2)
-	check.call(world.perform_action("checkout") and world.state.revenue > revenue_before and front_name in world.last_receipt, "Checkout serves the front neighbor's basket")
+	check.call(PosTests.finish_sale(world) and world.state.revenue > revenue_before and front_name in world.last_receipt, "Checkout serves the front neighbor's basket")
 	check.call(world._queue_length() >= 1, "The next neighbor stays in line after the front sale")
 	world.state.close_store()
 	world._dismiss_visitors()

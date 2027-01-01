@@ -35,7 +35,7 @@ static func current(state, shopper_phase: String, keys: Dictionary = {}) -> Dict
 		if not state.is_open:
 			return _step(5, "Open for shoppers", "Your goods are stocked. Press %s to open the store." % keys.open_close)
 		if shopper_phase == "waiting_at_checkout":
-			return _step(6, "Serve your first shopper", "Approach Checkout 01 and press %s to complete the quoted sale." % keys.interact, "checkout")
+			return _step(6, "Serve your first shopper", "Approach Checkout 01 and press %s. Open the till if needed, scan each item, take cash, and give exact change." % keys.interact, "checkout")
 		return _step(6, "A shopper is on the way", "Leave the store open while a shopper picks up goods. Wait at Checkout 01 until they are ready.", "checkout")
 	var goods := PackedStringArray()
 	var select := PackedStringArray()
