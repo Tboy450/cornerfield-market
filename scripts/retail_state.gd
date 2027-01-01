@@ -4,7 +4,8 @@ signal changed
 const Catalog = preload("res://scripts/catalog.gd")
 const CASE_SIZE := 12
 const CAPACITY := 12
-const SAVE_VERSION := 3
+const SAVE_VERSION := 4
+const CLERK_WAGE := 1800
 # Legacy first-product constants/accessor retain the original regression contract.
 const UNIT_COST := 70
 const PRICE := 149
@@ -33,6 +34,11 @@ var sold := 0
 var walkouts := 0
 var opening_cash := 50000
 var last_report: Dictionary = {}
+var wages := 0
+var clerk_hired := false
+var missed_stock := 0
+var missed_price := 0
+var missed_wait := 0
 
 func _init() -> void:
 	for product in Catalog.IDS:
@@ -60,6 +66,12 @@ static func _migrate(data: Dictionary) -> Dictionary:
 		data.stocks[product] = 0
 		data.prices[product] = int(Catalog.PRODUCTS[product].price)
 		data.shelf_assignments[product] = product
+	if version < 4:
+		data.wages = 0
+		data.clerk_hired = false
+		data.missed_stock = 0
+		data.missed_price = 0
+		data.missed_wait = 0
 	data.version = SAVE_VERSION
 	return data
 
@@ -182,6 +194,37 @@ func cancel(id: int) -> bool:
 	changed.emit()
 	return true
 
+## Closing returns unpaid goods. That is a restock, not a customer walkout.
+func return_unpaid(id: int) -> bool:
+	if not orders.has(id):
+		return false
+	var order: Dictionary = orders[id]
+	stocks[order.product] += int(order.quantity)
+	orders.erase(id)
+	changed.emit()
+	return true
+
+## Empty-handed visits still count as walkouts. Reason counters explain the day.
+func note_miss(reason: String) -> void:
+	walkouts += 1
+	match reason:
+		"price":
+			missed_price += 1
+		"wait":
+			missed_wait += 1
+		_:
+			missed_stock += 1
+	changed.emit()
+
+func hire_clerk() -> bool:
+	if clerk_hired or cash < CLERK_WAGE:
+		return false
+	cash -= CLERK_WAGE
+	wages += CLERK_WAGE
+	clerk_hired = true
+	changed.emit()
+	return true
+
 func open_store() -> void:
 	is_open = true
 	last_report = {}
@@ -190,12 +233,14 @@ func open_store() -> void:
 func daily_report() -> Dictionary:
 	return {"day": day, "revenue": revenue, "cost_of_goods": cost_of_goods,
 		"gross_profit": revenue - cost_of_goods, "purchases": purchases,
-		"cash": cash, "cash_change": cash - opening_cash, "sold": sold, "walkouts": walkouts}
+		"cash": cash, "cash_change": cash - opening_cash, "sold": sold, "walkouts": walkouts,
+		"wages": wages, "missed_stock": missed_stock, "missed_price": missed_price, "missed_wait": missed_wait,
+		"clerk_hired": clerk_hired}
 
 func close_store() -> Dictionary:
 	is_open = false
 	for id in orders.keys():
-		cancel(id)
+		return_unpaid(id)
 	last_report = daily_report()
 	changed.emit()
 	return last_report.duplicate()
@@ -210,6 +255,11 @@ func next_day() -> bool:
 	purchases = 0
 	sold = 0
 	walkouts = 0
+	wages = 0
+	clerk_hired = false
+	missed_stock = 0
+	missed_price = 0
+	missed_wait = 0
 	last_report = {}
 	changed.emit()
 	return true
@@ -227,7 +277,9 @@ func save_data() -> Dictionary:
 		"carried": carried, "carried_product": carried_product,
 		"receiving": receiving, "receiving_product": receiving_product,
 		"incoming": incoming, "incoming_product": incoming_product,
-		"delivery_seconds": delivery_seconds, "day_closed": not last_report.is_empty()}
+		"delivery_seconds": delivery_seconds, "day_closed": not last_report.is_empty(),
+		"wages": wages, "clerk_hired": clerk_hired, "missed_stock": missed_stock,
+		"missed_price": missed_price, "missed_wait": missed_wait}
 
 static func _whole(value: Variant, minimum: int, maximum: int) -> bool:
 	return (typeof(value) == TYPE_INT or typeof(value) == TYPE_FLOAT) and is_finite(float(value)) and float(value) == floorf(float(value)) and value >= minimum and value <= maximum
@@ -256,7 +308,14 @@ func apply_save(data: Variant) -> String:
 	for field in ["sold", "walkouts"]:
 		if not _whole(data.get(field), 0, 1000000000):
 			return "Invalid counter: " + field
-	if int(data.cash) != int(data.opening_cash) + int(data.revenue) - int(data.purchases):
+	for field in ["wages", "missed_stock", "missed_price", "missed_wait"]:
+		if not _whole(data.get(field), 0, 1000000000):
+			return "Invalid counter: " + field
+	if not data.get("clerk_hired") is bool:
+		return "Invalid clerk state."
+	if bool(data.clerk_hired) and int(data.wages) < CLERK_WAGE:
+		return "Hired clerk is missing the day's wage."
+	if int(data.cash) != int(data.opening_cash) + int(data.revenue) - int(data.purchases) - int(data.wages):
 		return "Save cash does not reconcile."
 	if not data.get("stocks") is Dictionary or not data.get("prices") is Dictionary or data.stocks.size() != Catalog.IDS.size() or data.prices.size() != Catalog.IDS.size():
 		return "Invalid product inventory."
@@ -295,6 +354,11 @@ func apply_save(data: Variant) -> String:
 	receiving_product = data.receiving_product
 	incoming_product = data.incoming_product
 	delivery_seconds = float(seconds)
+	wages = int(data.wages)
+	clerk_hired = bool(data.clerk_hired)
+	missed_stock = int(data.missed_stock)
+	missed_price = int(data.missed_price)
+	missed_wait = int(data.missed_wait)
 	orders.clear()
 	is_open = false
 	last_report = daily_report() if data.day_closed else {}

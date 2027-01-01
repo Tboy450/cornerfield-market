@@ -9,6 +9,7 @@ const PauseMenu = preload("res://scripts/pause_menu.gd")
 const Guide = preload("res://scripts/first_day_guide.gd")
 const Foldable = preload("res://scripts/foldable_panel.gd")
 const Routes = preload("res://scripts/store_routes.gd")
+const Neighborhood = preload("res://scripts/neighborhood.gd")
 const UNIT := 0.28
 const PRICE_TAG_WIDTH := 0.26
 ## Gondola centres (x, z) in metres; every catalog home shelf must be one of them.
@@ -16,6 +17,9 @@ const GONDOLAS := [Vector2(-7, -4), Vector2(0, -4), Vector2(7, -4), Vector2(-7, 
 	Vector2(7, 0), Vector2(-7, 4), Vector2(0, 4), Vector2(7, 4)]
 const SHOP_DOOR := Vector3(-1, 0.28, 10.8)
 const CHECKOUT_QUEUE := Vector3(5, 0.28, 8.15)
+const STAFF_BOARD := Vector3(-9.7, 1.15, 6.3)
+const CLERK_HOME := Vector3(-9.5, 0.28, 5.6)
+const QUEUE_STEP := 0.75
 var state = State.new()
 var player: CharacterBody3D
 var hud: Label
@@ -48,6 +52,14 @@ var receipt_display: Label3D
 var last_receipt := ""
 var shopper_product := "beans"
 var shopper_choice := 0
+var visitors: Array[Dictionary] = []
+var visit_timer := 1.5
+var open_seconds := 0.0
+var clerk: Node3D
+var clerk_path: Array[Vector3] = []
+var clerk_goal := ""
+var clerk_case: Node3D
+var staff_sign: Label3D
 var persistence_enabled := true
 var save_path := Saves.DEFAULT_PATH
 var save_countdown := -1.0
@@ -248,6 +260,9 @@ func _build_fixtures() -> void:
 	_box(self, "ReceivingTable", Vector3(-8, 0.73, 7.45), Vector3(2.2, 0.9, 0.9), Color("725f48"))
 	receiving_sign = _sign("", Vector3(-8, 1.7, 7.45), 36, 0.005)
 	targets.append({"id": "receiving", "at": Vector3(-8, 1.2, 7.9), "label": "Collect delivered case"})
+	staff_sign = _sign("", Vector3(-9.7, 1.7, 6.3), 26, 0.004)
+	staff_sign.rotation.y = PI / 2
+	targets.append({"id": "staff", "at": STAFF_BOARD, "label": "Hire stock clerk"})
 	hours_sign = _sign("", Vector3(0.9, 1.8, 8.7), 32, 0.005)
 	_build_routes()
 
@@ -351,10 +366,19 @@ func _refresh() -> void:
 		if target.has("slot"):
 			target.product = state.shelf_assignments[target.slot]
 			target.label = "Stock " + Catalog.PRODUCTS[target.product].name
+		elif target.id == "staff":
+			target.label = "Clerk already on shift" if state.clerk_hired else "Hire stock clerk for " + _money(state.CLERK_WAGE)
 	var carried_name = Catalog.PRODUCTS[state.carried_product].short if state.carried > 0 else "—"
-	hud.text = "DAY %d  /  %s\nCash %s    Sales %s%s\nCarrying %d %s\nReceiving %d    On order %d\nCustomer: %s" % [
+	if state.clerk_hired and state.carried > 0 and clerk_goal.begins_with("shelf:"):
+		carried_name = "Clerk / " + carried_name
+	var floor_line := "Customer: %s" % shopper_phase.replace("_", " ")
+	if state.day > 1:
+		floor_line = "%s · %d shoppers · queue %d\nClerk: %s" % [
+			Neighborhood.daypart(open_seconds) if state.is_open else "Closed",
+			_active_visitors(), _queue_length() if state.is_open else 0, "On shift" if state.clerk_hired else "Not hired"]
+	hud.text = "DAY %d  /  %s\nCash %s    Sales %s%s\nCarrying %d %s\nReceiving %d    On order %d\n%s" % [
 		state.day, "OPEN" if state.is_open else "CLOSED", _money(state.cash), _money(state.revenue), stock_lines,
-		state.carried, carried_name, state.receiving, state.incoming, shopper_phase.replace("_", " ")]
+		state.carried, carried_name, state.receiving, state.incoming, floor_line]
 	supplier_hint.text = "BUY: %s · 12 units / %s" % [Catalog.PRODUCTS[selected_product].name, _money(12 * int(Catalog.PRODUCTS[selected_product].cost))]
 	dashboard_panel.set_title("MARKET / DAY %d %s\n%s · Buy %s" % [state.day, "OPEN" if state.is_open else "CLOSED", _money(state.cash), Catalog.PRODUCTS[selected_product].short])
 	for child in stock_root.get_children():
@@ -371,7 +395,13 @@ func _refresh() -> void:
 	if state.orders.has(shopper_order):
 		var basket: Dictionary = state.orders[shopper_order]
 		register_display.text = "TOTAL\n" + _money(int(basket.quantity) * int(basket.unit_price))
+	elif state.day > 1:
+		var front = _front_visitor()
+		if not front.is_empty() and front.phase == "waiting_at_checkout":
+			register_display.text = "TOTAL\n" + _money(_basket_total(front))
 	receipt_display.text = last_receipt
+	if is_instance_valid(staff_sign):
+		staff_sign.text = "CLERK ON SHIFT" if state.clerk_hired else "HIRE CLERK\n%s" % _money(state.CLERK_WAGE)
 	if state.last_report.is_empty():
 		report.text = ""
 	else:
@@ -380,6 +410,12 @@ func _refresh() -> void:
 		report.text = "Revenue      %s\nGoods sold   %s\nGross profit %s\nPurchases    %s\nCash change  %s\n\n%d sold · %d walkouts\n%s  Begin next day" % [
 			_money(summary.revenue), _money(summary.cost_of_goods), _money(summary.gross_profit),
 			_money(summary.purchases), _money(summary.cash_change), summary.sold, summary.walkouts, _key("next_day")]
+		if int(summary.get("wages", 0)) > 0 or int(summary.day) > 1:
+			report.text = "Revenue      %s\nGoods sold   %s\nGross profit %s\nPurchases    %s\nWages        %s\nCash change  %s\n\n%d sold · %d walkouts\nStock %d · price %d · wait %d\n%s  Begin next day" % [
+				_money(summary.revenue), _money(summary.cost_of_goods), _money(summary.gross_profit),
+				_money(summary.purchases), _money(int(summary.get("wages", 0))), _money(summary.cash_change),
+				summary.sold, summary.walkouts, int(summary.get("missed_stock", 0)), int(summary.get("missed_price", 0)),
+				int(summary.get("missed_wait", 0)), _key("next_day")]
 	report_panel.visible = not report.text.is_empty()
 	_update_guide()
 
@@ -607,6 +643,10 @@ func _load_game(manual: bool = true) -> bool:
 	shopper_phase = "absent"
 	shopper_path.clear()
 	arrival_timer = 2.0
+	_clear_visitors()
+	open_seconds = 0.0
+	visit_timer = 1.5
+	_sync_clerk()
 	last_receipt = ""
 	save_countdown = -1.0
 	save_blocked = false
@@ -655,6 +695,8 @@ func perform_action(id: String) -> bool:
 			_message("Carrying a case. Stock the marked pantry shelf." if success else "No case ready. %s orders one; delivery takes four seconds." % _key("buy_case"))
 			return success
 		"checkout":
+			if state.day > 1:
+				return _serve_front_visitor()
 			var basket: Dictionary = state.orders.get(shopper_order, {})
 			if shopper_phase == "waiting_at_checkout" and state.checkout(shopper_order):
 				last_receipt = Catalog.PRODUCTS[basket.product].short + "\n" + _money(int(basket.quantity) * int(basket.unit_price))
@@ -663,6 +705,12 @@ func perform_action(id: String) -> bool:
 				_message("Sale complete: " + last_receipt.replace("\n", " ") + ". Thank you!")
 				return true
 			_message("No customer ready at checkout.")
+		"staff":
+			if state.hire_clerk():
+				_sync_clerk()
+				_message("Stock clerk hired for %s. They collect and shelve cases while you run the floor." % _money(state.CLERK_WAGE))
+				return true
+			_message("Clerk already hired today." if state.clerk_hired else "Hiring the clerk costs %s." % _money(state.CLERK_WAGE))
 	return false
 
 func _interact() -> void:
@@ -698,16 +746,29 @@ func _unhandled_input(event: InputEvent) -> void:
 		"open_close":
 			if state.is_open:
 				state.close_store()
-				if is_instance_valid(shopper):
+				if state.day > 1:
+					_dismiss_visitors()
+				elif is_instance_valid(shopper):
 					shopper_order = -1
 					_leave_shop()
 				_message("Closed. Unpaid stock returned; the daily report is ready.")
 			else:
 				state.open_store()
-				_message("Store open. Shoppers will visit the pantry shelf.")
+				open_seconds = 0.0
+				visit_timer = 1.5
+				if state.day > 1:
+					_message("Store open. Neighbors compare prices, and a long queue walks away.")
+				else:
+					_message("Store open. Shoppers will visit the pantry shelf.")
 		"next_day":
 			if state.next_day():
-				_message("New day. Stock and cash carried forward.")
+				_clear_visitors()
+				open_seconds = 0.0
+				_sync_clerk()
+				if state.day > 1:
+					_message("Day %d. Neighborhood traffic starts today. Watch prices, shelves, and the queue." % state.day)
+				else:
+					_message("New day. Stock and cash carried forward.")
 
 func _spawn_shopper() -> void:
 	for offset in range(Catalog.IDS.size()):
@@ -758,6 +819,12 @@ func simulate(delta: float) -> void:
 	if game_paused:
 		return
 	state.tick(delta)
+	if state.is_open:
+		open_seconds += maxf(delta, 0.0)
+	_step_clerk(delta)
+	if state.day > 1:
+		_simulate_neighborhood(delta)
+		return
 	if not is_instance_valid(shopper):
 		if state.is_open:
 			arrival_timer -= delta
@@ -820,3 +887,351 @@ func _process(delta: float) -> void:
 	notice_timer -= delta
 	if notice_timer <= 0:
 		notice.text = ""
+
+func queue_slot(index: int) -> Vector3:
+	return CHECKOUT_QUEUE + Vector3(-QUEUE_STEP * float(index), 0, 0)
+
+func _active_visitors() -> int:
+	var count := 0
+	for visitor in visitors:
+		if visitor.phase != "leaving":
+			count += 1
+	return count
+
+func _queue_length() -> int:
+	var count := 0
+	for visitor in visitors:
+		if visitor.phase in ["queued", "waiting_at_checkout", "walking_to_checkout"]:
+			count += 1
+	return count
+
+func _front_visitor() -> Dictionary:
+	for visitor in visitors:
+		if int(visitor.queue_index) == 0 and visitor.phase in ["queued", "waiting_at_checkout", "walking_to_checkout"]:
+			return visitor
+	return {}
+
+func _basket_total(visitor: Dictionary) -> int:
+	var total := 0
+	for order_id in visitor.orders:
+		if state.orders.has(order_id):
+			var basket: Dictionary = state.orders[order_id]
+			total += int(basket.quantity) * int(basket.unit_price)
+	return total
+
+func _make_shopper(title: String, shirt: Color, label: String) -> Node3D:
+	var body = Node3D.new()
+	body.name = title
+	body.position = SHOP_DOOR
+	add_child(body)
+	var torso = MeshInstance3D.new()
+	var capsule = CapsuleMesh.new()
+	capsule.radius = 0.22
+	capsule.height = 1.25
+	torso.mesh = capsule
+	torso.material_override = _material(shirt)
+	torso.position.y = 0.8
+	body.add_child(torso)
+	var head = MeshInstance3D.new()
+	var sphere = SphereMesh.new()
+	sphere.radius = 0.18
+	sphere.height = 0.36
+	head.mesh = sphere
+	head.material_override = _material(Color("bd9475"))
+	head.position.y = 1.56
+	body.add_child(head)
+	_box(body, "Basket", Vector3(0.32, 0.65, 0), Vector3(0.4, 0.3, 0.3), Color("315d48"), false)
+	if not label.is_empty():
+		var tag = Label3D.new()
+		tag.text = label
+		tag.position = Vector3(0, 1.95, 0)
+		tag.font_size = 28
+		tag.pixel_size = 0.004
+		tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		tag.modulate = Color("f2edd9")
+		tag.outline_modulate = Color("163b30")
+		tag.outline_size = 6
+		body.add_child(tag)
+	return body
+
+func _route_from(origin: Vector3, target: Vector3) -> Array[Vector3]:
+	var path: Array[Vector3] = routes.route(origin, target)
+	if path.is_empty():
+		push_warning("No walkable route to %s; walking directly." % target)
+		path = [target]
+	return path
+
+func _step_path(node: Node3D, path: Array, delta: float, speed: float) -> bool:
+	if path.is_empty():
+		return true
+	var waypoint: Vector3 = path[0]
+	node.position = node.position.move_toward(waypoint, delta * speed)
+	if node.position.distance_to(waypoint) < 0.03:
+		path.pop_front()
+	return path.is_empty()
+
+func _clear_visitors() -> void:
+	for visitor in visitors:
+		if is_instance_valid(visitor.node):
+			visitor.node.queue_free()
+	visitors.clear()
+	if state.day > 1 or (is_instance_valid(shopper) and shopper.name == "Neighbor"):
+		shopper = null
+		shopper_phase = "absent"
+		shopper_order = -1
+		shopper_path.clear()
+
+func _dismiss_visitors() -> void:
+	for visitor in visitors:
+		for order_id in visitor.orders:
+			state.return_unpaid(order_id)
+		visitor.orders.clear()
+		visitor.phase = "leaving"
+		visitor.path = _route_from(visitor.node.position, SHOP_DOOR)
+		visitor.queue_index = -1
+	_refresh_queue()
+	_sync_focus_shopper()
+
+func _spawn_visitor() -> void:
+	var info: Dictionary = Neighborhood.profile(shopper_choice)
+	shopper_choice += 1
+	var node = _make_shopper("Neighbor", Color(info.shirt), info.name)
+	var visitor = {
+		"node": node, "name": info.name, "wants": info.wants.duplicate(), "markup": float(info.markup),
+		"patience": float(info.patience), "want_index": 0, "orders": [], "skips": [],
+		"phase": "browsing", "path": [], "queue_index": -1, "product": "", "slot": "",
+	}
+	visitors.append(visitor)
+	_send_visitor_to_next_shelf(visitor)
+	_sync_focus_shopper()
+	_refresh()
+
+func _send_visitor_to_next_shelf(visitor: Dictionary) -> void:
+	while int(visitor.want_index) < visitor.wants.size():
+		var product: String = visitor.wants[visitor.want_index]
+		visitor.want_index += 1
+		var slot: String = state.slot_for_product(product)
+		if slot.is_empty():
+			visitor.skips.append("stock")
+			continue
+		visitor.product = product
+		visitor.slot = slot
+		visitor.phase = "browsing"
+		visitor.path = _route_from(visitor.node.position, stand_point(slot))
+		return
+	_finish_visit(visitor)
+
+func _finish_visit(visitor: Dictionary) -> void:
+	if visitor.orders.is_empty():
+		var reason := "stock"
+		if "price" in visitor.skips:
+			reason = "price"
+		state.note_miss(reason)
+		_message("%s left without buying (%s)." % [visitor.name, "price" if reason == "price" else "empty shelf"])
+		visitor.phase = "leaving"
+		visitor.path = _route_from(visitor.node.position, SHOP_DOOR)
+		return
+	visitor.phase = "walking_to_checkout"
+	visitor.queue_index = _next_queue_index()
+	visitor.path = _route_from(visitor.node.position, queue_slot(visitor.queue_index))
+
+func _next_queue_index() -> int:
+	var used := {}
+	for visitor in visitors:
+		if int(visitor.queue_index) >= 0 and visitor.phase != "leaving":
+			used[int(visitor.queue_index)] = true
+	var index := 0
+	while used.has(index):
+		index += 1
+	return index
+
+func _refresh_queue() -> void:
+	var waiting: Array[Dictionary] = []
+	for visitor in visitors:
+		if visitor.phase in ["queued", "waiting_at_checkout", "walking_to_checkout"]:
+			waiting.append(visitor)
+	waiting.sort_custom(func(a, b): return int(a.queue_index) < int(b.queue_index))
+	for index in range(waiting.size()):
+		var visitor: Dictionary = waiting[index]
+		if int(visitor.queue_index) == index and visitor.phase != "walking_to_checkout":
+			continue
+		visitor.queue_index = index
+		visitor.phase = "walking_to_checkout"
+		visitor.path = _route_from(visitor.node.position, queue_slot(index))
+
+func _decide_at_shelf(visitor: Dictionary) -> void:
+	var product: String = visitor.product
+	var price := int(state.prices[product])
+	if int(state.stocks[product]) <= 0:
+		visitor.skips.append("stock")
+	elif not Neighborhood.accepts(product, price, float(visitor.markup)):
+		visitor.skips.append("price")
+		_message("%s skipped %s at %s." % [visitor.name, Catalog.PRODUCTS[product].short, _money(price)])
+	else:
+		var order_id = state.reserve(1, product)
+		if order_id < 0:
+			visitor.skips.append("stock")
+		else:
+			visitor.orders.append(order_id)
+	_send_visitor_to_next_shelf(visitor)
+
+func _serve_front_visitor() -> bool:
+	var front = _front_visitor()
+	if front.is_empty() or front.phase != "waiting_at_checkout":
+		_message("No customer ready at checkout.")
+		return false
+	var lines := PackedStringArray()
+	var total := 0
+	for order_id in front.orders:
+		if not state.orders.has(order_id):
+			continue
+		var basket: Dictionary = state.orders[order_id]
+		total += int(basket.quantity) * int(basket.unit_price)
+		lines.append("%s  %s" % [Catalog.PRODUCTS[basket.product].short, _money(int(basket.quantity) * int(basket.unit_price))])
+		state.checkout(order_id)
+	front.orders.clear()
+	last_receipt = str(front.name) + "\n" + "\n".join(lines)
+	front.phase = "leaving"
+	front.queue_index = -1
+	front.path = _route_from(front.node.position, SHOP_DOOR)
+	_refresh_queue()
+	_sync_focus_shopper()
+	_message("Sale complete: %s %s. Thank you!" % [front.name, _money(total)])
+	_refresh()
+	return true
+
+func _sync_focus_shopper() -> void:
+	if state.day <= 1:
+		return
+	var front = _front_visitor()
+	if front.is_empty():
+		for visitor in visitors:
+			if visitor.phase != "leaving":
+				front = visitor
+				break
+	if front.is_empty():
+		shopper = null
+		shopper_phase = "absent" if visitors.is_empty() else "leaving"
+		shopper_order = -1
+		shopper_product = "beans"
+		return
+	shopper = front.node
+	shopper_phase = front.phase
+	shopper_order = front.orders[0] if not front.orders.is_empty() else -1
+	shopper_product = front.product if not str(front.product).is_empty() else "beans"
+	shopper_slot = front.slot if not str(front.slot).is_empty() else shopper_product
+
+func _simulate_neighborhood(delta: float) -> void:
+	if state.is_open and _active_visitors() < Neighborhood.floor_limit(open_seconds):
+		visit_timer -= delta
+		if visit_timer <= 0.0:
+			_spawn_visitor()
+			visit_timer = Neighborhood.arrival_gap(open_seconds)
+	elif not state.is_open:
+		for visitor in visitors:
+			if visitor.phase != "leaving":
+				for order_id in visitor.orders:
+					state.return_unpaid(order_id)
+				visitor.orders.clear()
+				visitor.phase = "leaving"
+				visitor.queue_index = -1
+				visitor.path = _route_from(visitor.node.position, SHOP_DOOR)
+	var finished: Array[Dictionary] = []
+	for visitor in visitors:
+		if not is_instance_valid(visitor.node):
+			finished.append(visitor)
+			continue
+		if not visitor.path.is_empty():
+			_step_path(visitor.node, visitor.path, delta, 1.8)
+			continue
+		match visitor.phase:
+			"browsing":
+				_decide_at_shelf(visitor)
+			"walking_to_checkout":
+				if int(visitor.queue_index) == 0:
+					visitor.phase = "waiting_at_checkout"
+					visitor.patience = float(visitor.patience)
+					_message("%s is ready at Checkout 01. %s to serve." % [visitor.name, _key("interact")])
+					_refresh()
+				else:
+					visitor.phase = "queued"
+					_refresh()
+			"queued", "waiting_at_checkout":
+				visitor.patience -= delta
+				if visitor.patience <= 0.0:
+					for order_id in visitor.orders:
+						state.cancel(order_id)
+					visitor.orders.clear()
+					state.missed_wait += 1
+					state.changed.emit()
+					visitor.phase = "leaving"
+					visitor.queue_index = -1
+					visitor.path = _route_from(visitor.node.position, SHOP_DOOR)
+					_message("%s left the queue." % visitor.name)
+					_refresh_queue()
+			"leaving":
+				visitor.node.queue_free()
+				finished.append(visitor)
+	for visitor in finished:
+		visitors.erase(visitor)
+	if not state.is_open:
+		_refresh_queue()
+	_sync_focus_shopper()
+
+func _sync_clerk() -> void:
+	if not state.clerk_hired:
+		if is_instance_valid(clerk):
+			clerk.queue_free()
+		clerk = null
+		clerk_path.clear()
+		clerk_goal = ""
+		clerk_case = null
+		return
+	if not is_instance_valid(clerk):
+		clerk = _make_shopper("StockClerk", Color("c4a15a"), "Clerk")
+		clerk.position = CLERK_HOME
+		clerk_case = clerk.get_node_or_null("Basket")
+
+func _clerk_target() -> Vector3:
+	if clerk_goal == "receiving":
+		return Vector3(-8, 0.28, 7.9)
+	if clerk_goal.begins_with("shelf:"):
+		return stand_point(clerk_goal.trim_prefix("shelf:"))
+	return CLERK_HOME
+
+func _step_clerk(delta: float) -> void:
+	_sync_clerk()
+	if not is_instance_valid(clerk):
+		return
+	if is_instance_valid(clerk_case):
+		clerk_case.visible = state.carried > 0 and state.receiving == 0 and clerk_goal.begins_with("shelf:")
+	# The clerk waits while you are at Receiving so the player can still collect a case.
+	var player_at_receiving = is_instance_valid(player) and player.position.distance_to(Vector3(-8, player.position.y, 7.9)) < 2.2
+	if player_at_receiving and state.carried == 0 and clerk_goal == "receiving":
+		clerk_goal = "home"
+		clerk_path.clear()
+	if clerk_path.is_empty():
+		if state.carried > 0 and clerk_goal.begins_with("shelf:"):
+			pass
+		elif state.receiving > 0 and state.carried == 0 and not player_at_receiving:
+			clerk_goal = "receiving"
+		elif state.carried > 0:
+			var slot: String = state.slot_for_product(state.carried_product)
+			clerk_goal = "shelf:" + slot
+		else:
+			clerk_goal = "home"
+		var goal = _clerk_target()
+		if clerk.position.distance_to(goal) > 0.08:
+			clerk_path = _route_from(clerk.position, goal)
+	if not clerk_path.is_empty():
+		_step_path(clerk, clerk_path, delta, 2.2)
+		return
+	if clerk_goal == "receiving" and state.receiving > 0 and state.carried == 0 and not player_at_receiving:
+		state.collect_case()
+		clerk_goal = ""
+	elif clerk_goal.begins_with("shelf:") and state.carried > 0:
+		state.restock(state.carried_product)
+		clerk_goal = ""
+	elif clerk_goal == "home":
+		clerk_goal = ""
+

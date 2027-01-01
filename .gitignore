@@ -1,0 +1,4 @@
+.godot/
+*.translation
+assets/generated/*_*.png
+assets/generated/*_*.png.import

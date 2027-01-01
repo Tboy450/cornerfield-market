@@ -9,6 +9,7 @@ const BindingTests = preload("res://tests/binding_tests.gd")
 const PackagingTests = preload("res://tests/packaging_tests.gd")
 const RouteTests = preload("res://tests/route_tests.gd")
 const WalkTests = preload("res://tests/walk_tests.gd")
+const TrafficTests = preload("res://tests/traffic_tests.gd")
 var failures: Array[String] = []
 var checks := 0
 
@@ -163,6 +164,8 @@ func _run() -> void:
 	PackagingTests.scene_checks(world, check, test_directory)
 	RouteTests.scene_checks(world, check, test_directory)
 	WalkTests.scene_checks(world, check, test_directory)
+	TrafficTests.run(check, test_directory)
+	TrafficTests.scene_checks(world, check, test_directory)
 	var result = {"passed": failures.is_empty(), "checks": checks, "failures": failures,
 		"checkout": checkout, "shelf": shelf, "shell": shell,
 		"scope": "Headless engine import, physics and retail loop; human playtesting and multiplayer remain pending."}
