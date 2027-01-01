@@ -48,6 +48,11 @@ var save_note := ""
 var controls_list: Label
 var receiving_sign: Label3D
 var hours_sign: Label3D
+var status_sign: Label3D
+var delivery_crate: Node3D
+var stock_signature := ""
+var shopper_browse := 0.0
+var fixture_signs: Array[Label3D] = []
 var key_names: Dictionary = {}
 var register_display: Label3D
 var receipt_display: Label3D
@@ -268,11 +273,26 @@ func _build_fixtures() -> void:
 	receipt_display.outline_size = 0
 	_box(self, "ReceivingTable", Vector3(-8, 0.73, 7.45), Vector3(2.2, 0.9, 0.9), Color("725f48"))
 	receiving_sign = _sign("", Vector3(-8, 1.7, 7.45), 36, 0.005)
+	receiving_sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	targets.append({"id": "receiving", "at": Vector3(-8, 1.2, 7.9), "label": "Collect delivered case"})
+	delivery_crate = _box(self, "DeliveryCrate", Vector3(-8, 1.32, 7.45), Vector3(0.7, 0.28, 0.5), Color("c4a15a"), false)
+	delivery_crate.visible = false
 	staff_sign = _sign("", Vector3(-9.7, 1.7, 6.3), 26, 0.004)
 	staff_sign.rotation.y = PI / 2
 	targets.append({"id": "staff", "at": STAFF_BOARD, "label": "Hire stock clerk"})
 	hours_sign = _sign("", Vector3(0.9, 1.8, 8.7), 32, 0.005)
+	hours_sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	status_sign = _sign("OPEN", Vector3(-1.6, 2.35, 8.7), 42, 0.006)
+	status_sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	var claimed := {}
+	for product in Catalog.IDS:
+		claimed[Vector2(Catalog.PRODUCTS[product].shelf_x, Catalog.PRODUCTS[product].shelf_z)] = true
+	for gondola in GONDOLAS:
+		if claimed.has(gondola):
+			continue
+		var fixture = _sign("OPEN FIXTURE", Vector3(gondola.x, 2.9, gondola.y + 0.45), 28, 0.005)
+		fixture.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		fixture_signs.append(fixture)
 	_build_routes()
 
 ## Every box collider that blocks a walker's body becomes a route obstacle.
@@ -397,6 +417,18 @@ func _refresh() -> void:
 		state.carried, carried_name, state.receiving, state.incoming, floor_line]
 	supplier_hint.text = "BUY: %s · 12 units / %s" % [Catalog.PRODUCTS[selected_product].name, _money(12 * int(Catalog.PRODUCTS[selected_product].cost))]
 	dashboard_panel.set_title("MARKET / DAY %d %s\n%s · Buy %s" % [state.day, "OPEN" if state.is_open else "CLOSED", _money(state.cash), Catalog.PRODUCTS[selected_product].short])
+	if is_instance_valid(delivery_crate):
+		delivery_crate.visible = state.receiving > 0
+	if is_instance_valid(status_sign):
+		status_sign.text = "OPEN" if state.is_open else "CLOSED"
+		status_sign.modulate = Color("d7f0c8") if state.is_open else Color("f0c2b0")
+	var signature := JSON.stringify([state.stocks, state.shelf_assignments])
+	if signature != stock_signature:
+		stock_signature = signature
+		_rebuild_stock()
+	_refresh_register_and_report()
+
+func _rebuild_stock() -> void:
 	for child in stock_root.get_children():
 		stock_root.remove_child(child)
 		child.queue_free()
@@ -407,6 +439,8 @@ func _refresh() -> void:
 			var slot = index % 3
 			var at = Vector3(float(Catalog.PRODUCTS[slot_id].shelf_x) - 0.92 + slot * 0.92, 0.28 + 0.71 * UNIT + tier * 2.45 * UNIT, float(Catalog.PRODUCTS[slot_id].shelf_z) + 0.12)
 			_product_visual(product, at)
+
+func _refresh_register_and_report() -> void:
 	register_display.text = "READY"
 	if pos_open:
 		register_display.text = "DUE\n" + _money(pos.total())
@@ -448,7 +482,7 @@ func _update_guide() -> void:
 	if not is_instance_valid(guide_panel) or not is_instance_valid(guide_marker):
 		return
 	var step = Guide.current(state, shopper_phase, key_names)
-	var enabled = bool(preferences.values.guide_enabled) and not step.is_empty()
+	var enabled = bool(preferences.values.guide_enabled) and not step.is_empty() and not pos_open
 	guide_panel.visible = enabled and not game_paused
 	guide_marker.visible = false
 	if not enabled:
@@ -584,7 +618,7 @@ func _update_key_text() -> void:
 	controls_list.text = "%s  Select goods    %s / %s  Price ±10¢\n%s  Order case    %s  Open / close    %s  Next day\n%s  Swap empty shelf with selected goods (closed)" % [
 		_select_keys(), _key("price_down"), _key("price_up"),
 		_key("buy_case"), _key("open_close"), _key("next_day"), _key("reassign_shelf")]
-	receiving_sign.text = "RECEIVING  /  %s TO ORDER" % _key("buy_case")
+	receiving_sign.text = "RECEIVING\n%s TO ORDER" % _key("buy_case")
 	hours_sign.text = "%s  OPEN / CLOSE\n%s  NEXT DAY" % [_key("open_close"), _key("next_day")]
 	_save_note(save_note)
 	_refresh()
@@ -838,8 +872,10 @@ func _spawn_shopper() -> void:
 	head.position.y = 1.56
 	shopper.add_child(head)
 	_box(shopper, "Basket", Vector3(0.32, 0.65, 0), Vector3(0.4, 0.3, 0.3), Color("315d48"), false)
+	_box(shopper, "Face", Vector3(0, 1.56, -0.16), Vector3(0.12, 0.08, 0.05), Color("3a2a22"), false)
 	shopper_phase = "browsing"
 	shopper_order = -1
+	shopper_browse = 0.0
 	_walk_to(stand_point(shopper_slot))
 	_refresh()
 
@@ -877,12 +913,19 @@ func simulate(delta: float) -> void:
 		_leave_shop()
 	if not shopper_path.is_empty():
 		var waypoint = shopper_path[0]
+		_face_toward(shopper, waypoint)
 		shopper.position = shopper.position.move_toward(waypoint, delta * 1.8)
 		if shopper.position.distance_to(waypoint) < 0.03:
 			shopper_path.pop_front()
 		return
 	match shopper_phase:
 		"browsing":
+			if shopper_browse <= 0.0:
+				shopper_browse = 1.1
+				return
+			shopper_browse -= delta
+			if shopper_browse > 0.0:
+				return
 			shopper_order = state.reserve(1, shopper_product)
 			if shopper_order < 0:
 				state.walkouts += 1
@@ -982,6 +1025,7 @@ func _make_shopper(title: String, shirt: Color, label: String) -> Node3D:
 	head.position.y = 1.56
 	body.add_child(head)
 	_box(body, "Basket", Vector3(0.32, 0.65, 0), Vector3(0.4, 0.3, 0.3), Color("315d48"), false)
+	_box(body, "Face", Vector3(0, 1.56, -0.16), Vector3(0.12, 0.08, 0.05), Color("3a2a22"), false)
 	if not label.is_empty():
 		var tag = Label3D.new()
 		tag.text = label
@@ -1002,10 +1046,16 @@ func _route_from(origin: Vector3, target: Vector3) -> Array[Vector3]:
 		path = [target]
 	return path
 
+func _face_toward(node: Node3D, waypoint: Vector3) -> void:
+	var flat := Vector3(waypoint.x, node.position.y, waypoint.z)
+	if node.position.distance_to(flat) > 0.02:
+		node.look_at(flat, Vector3.UP)
+
 func _step_path(node: Node3D, path: Array, delta: float, speed: float) -> bool:
 	if path.is_empty():
 		return true
 	var waypoint: Vector3 = path[0]
+	_face_toward(node, waypoint)
 	node.position = node.position.move_toward(waypoint, delta * speed)
 	if node.position.distance_to(waypoint) < 0.03:
 		path.pop_front()
@@ -1058,6 +1108,7 @@ func _send_visitor_to_next_shelf(visitor: Dictionary) -> void:
 		visitor.product = product
 		visitor.slot = slot
 		visitor.phase = "browsing"
+		visitor.browse = 0.0
 		visitor.path = _route_from(visitor.node.position, stand_point(slot))
 		return
 	_finish_visit(visitor)
@@ -1187,7 +1238,12 @@ func _simulate_neighborhood(delta: float) -> void:
 			continue
 		match visitor.phase:
 			"browsing":
-				_decide_at_shelf(visitor)
+				if float(visitor.get("browse", 0.0)) <= 0.0:
+					visitor.browse = 1.1
+				else:
+					visitor.browse = float(visitor.browse) - delta
+					if float(visitor.browse) <= 0.0:
+						_decide_at_shelf(visitor)
 			"walking_to_checkout":
 				if int(visitor.queue_index) == 0:
 					visitor.phase = "waiting_at_checkout"

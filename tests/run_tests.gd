@@ -11,6 +11,7 @@ const RouteTests = preload("res://tests/route_tests.gd")
 const WalkTests = preload("res://tests/walk_tests.gd")
 const TrafficTests = preload("res://tests/traffic_tests.gd")
 const PosTests = preload("res://tests/pos_tests.gd")
+const RefineTests = preload("res://tests/refine_tests.gd")
 var failures: Array[String] = []
 var checks := 0
 
@@ -169,6 +170,7 @@ func _run() -> void:
 	TrafficTests.scene_checks(world, check, test_directory)
 	PosTests.run(check, test_directory)
 	PosTests.scene_checks(world, check, test_directory)
+	RefineTests.scene_checks(world, check, test_directory)
 	var result = {"passed": failures.is_empty(), "checks": checks, "failures": failures,
 		"checkout": checkout, "shelf": shelf, "shell": shell,
 		"scope": "Headless engine import, physics and retail loop; human playtesting and multiplayer remain pending."}

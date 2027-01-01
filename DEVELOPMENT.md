@@ -25,6 +25,7 @@ This record separates what is playable now from what is still planned.
   - The last completed sale can be returned when nobody is waiting, if the shelf has room.
   - Closing the store closes the till. The day-2 report shows cash sales, card sales, expected drawer cash, and satisfaction.
 - Saves are version 5. Older saves still load. Earlier revenue is treated as cash sales.
+- Store readability pass: entrance and receiving signs face the aisle, unused gondolas read as open fixtures, a waiting delivery shows a crate, shoppers pause briefly at a shelf and turn toward their path, and unchanged stock is not rebuilt on every HUD refresh.
 
 ## Architecture
 
