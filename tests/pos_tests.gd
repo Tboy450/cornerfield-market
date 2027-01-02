@@ -57,7 +57,7 @@ static func run(check: Callable, directory: String) -> void:
 	legacy.erase("cash_refunds")
 	legacy.erase("satisfaction")
 	var upgraded = State.new()
-	check.call(upgraded.apply_save(legacy).is_empty() and upgraded.cash_sales == upgraded.revenue and upgraded.save_data().version == 5, "Version-4 saves count earlier revenue as cash sales")
+	check.call(upgraded.apply_save(legacy).is_empty() and upgraded.cash_sales == upgraded.revenue and upgraded.save_data().version == State.SAVE_VERSION, "Version-4 saves count earlier revenue as cash sales")
 
 static func scene_checks(world, check: Callable, directory: String) -> void:
 	world.persistence_enabled = false

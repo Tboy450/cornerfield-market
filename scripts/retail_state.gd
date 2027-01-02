@@ -4,7 +4,8 @@ signal changed
 const Catalog = preload("res://scripts/catalog.gd")
 const CASE_SIZE := 12
 const CAPACITY := 12
-const SAVE_VERSION := 5
+const SAVE_VERSION := 6
+const BACKROOM_CAP := 36
 const CLERK_WAGE := 1800
 const TILL_FLOAT := 20000
 # Legacy first-product constants/accessor retain the original regression contract.
@@ -46,12 +47,20 @@ var cash_sales := 0
 var card_sales := 0
 var cash_refunds := 0
 var satisfaction := 0
+var backroom: Dictionary = {}
+var shelf_age: Dictionary = {}
+var damaged := 0
+var damaged_product := ""
+var waste := 0
+var waste_cost := 0
 
 func _init() -> void:
 	for product in Catalog.IDS:
 		stocks[product] = 0
 		prices[product] = int(Catalog.PRODUCTS[product].price)
 		shelf_assignments[product] = product
+		backroom[product] = 0
+		shelf_age[product] = 0
 
 ## Older saves gain products introduced after them: empty, at the default price,
 ## on their own home shelf. An older save that already lists such a product is rejected.
@@ -87,6 +96,16 @@ static func _migrate(data: Dictionary) -> Dictionary:
 		data.card_sales = 0
 		data.cash_refunds = 0
 		data.satisfaction = 0
+	if version < 6:
+		data.backroom = {}
+		data.shelf_age = {}
+		for product in Catalog.IDS:
+			data.backroom[product] = 0
+			data.shelf_age[product] = 0
+		data.damaged = 0
+		data.damaged_product = ""
+		data.waste = 0
+		data.waste_cost = 0
 	data.version = SAVE_VERSION
 	return data
 
@@ -133,11 +152,70 @@ func restock(product: String = "beans") -> int:
 	if count <= 0:
 		return 0
 	stocks[product] += count
+	if int(shelf_age.get(product, 0)) == 0:
+		shelf_age[product] = 1
 	carried -= count
 	if carried == 0:
 		carried_product = ""
 	changed.emit()
 	return count
+
+func store_case() -> bool:
+	if carried != CASE_SIZE or not backroom.has(carried_product):
+		return false
+	if int(backroom[carried_product]) + carried > BACKROOM_CAP:
+		return false
+	backroom[carried_product] += carried
+	carried = 0
+	carried_product = ""
+	changed.emit()
+	return true
+
+func take_backroom(product: String) -> bool:
+	if carried > 0 or not backroom.has(product) or int(backroom[product]) < CASE_SIZE:
+		return false
+	backroom[product] -= CASE_SIZE
+	carried = CASE_SIZE
+	carried_product = product
+	changed.emit()
+	return true
+
+func count_shelf(product: String) -> Dictionary:
+	if not stocks.has(product):
+		return {}
+	var found_damage := false
+	var life := int(Catalog.PRODUCTS[product].shelf_life)
+	if life > 0 and int(stocks[product]) > 0 and int(shelf_age.get(product, 0)) >= life and damaged == 0:
+		stocks[product] -= 1
+		damaged = 1
+		damaged_product = product
+		found_damage = true
+	changed.emit()
+	return {"product": product, "shelf": int(stocks[product]), "backroom": int(backroom.get(product, 0)), "age": int(shelf_age.get(product, 0)), "damaged": found_damage}
+
+func discard_damaged() -> bool:
+	if damaged <= 0 or not Catalog.PRODUCTS.has(damaged_product):
+		return false
+	waste += damaged
+	waste_cost += damaged * int(Catalog.PRODUCTS[damaged_product].cost)
+	damaged = 0
+	damaged_product = ""
+	changed.emit()
+	return true
+
+func _expire_stock() -> void:
+	for product in Catalog.IDS:
+		var life := int(Catalog.PRODUCTS[product].shelf_life)
+		if life <= 0 or int(stocks[product]) <= 0:
+			shelf_age[product] = 0
+			continue
+		shelf_age[product] = int(shelf_age.get(product, 0)) + 1
+		if int(shelf_age[product]) > life:
+			var lost := int(stocks[product])
+			waste += lost
+			waste_cost += lost * int(Catalog.PRODUCTS[product].cost)
+			stocks[product] = 0
+			shelf_age[product] = 0
 
 func reserved_units(product: String = "") -> int:
 	var total := 0
@@ -325,7 +403,8 @@ func daily_report() -> Dictionary:
 		"wages": wages, "missed_stock": missed_stock, "missed_price": missed_price, "missed_wait": missed_wait,
 		"clerk_hired": clerk_hired, "till_open": till_open, "till_cash": till_cash,
 		"cash_sales": cash_sales, "card_sales": card_sales, "cash_refunds": cash_refunds,
-		"expected_till": expected_till(), "satisfaction": satisfaction}
+		"expected_till": expected_till(), "satisfaction": satisfaction,
+		"waste": waste, "waste_cost": waste_cost, "backroom": backroom.duplicate()}
 
 func close_store() -> Dictionary:
 	is_open = false
@@ -357,6 +436,9 @@ func next_day() -> bool:
 	card_sales = 0
 	cash_refunds = 0
 	satisfaction = 0
+	waste = 0
+	waste_cost = 0
+	_expire_stock()
 	last_report = {}
 	changed.emit()
 	return true
@@ -378,7 +460,9 @@ func save_data() -> Dictionary:
 		"wages": wages, "clerk_hired": clerk_hired, "missed_stock": missed_stock,
 		"missed_price": missed_price, "missed_wait": missed_wait,
 		"till_open": till_open, "till_cash": till_cash, "cash_sales": cash_sales,
-		"card_sales": card_sales, "cash_refunds": cash_refunds, "satisfaction": satisfaction}
+		"card_sales": card_sales, "cash_refunds": cash_refunds, "satisfaction": satisfaction,
+		"backroom": backroom.duplicate(), "shelf_age": shelf_age.duplicate(),
+		"damaged": damaged, "damaged_product": damaged_product, "waste": waste, "waste_cost": waste_cost}
 
 static func _whole(value: Variant, minimum: int, maximum: int) -> bool:
 	return (typeof(value) == TYPE_INT or typeof(value) == TYPE_FLOAT) and is_finite(float(value)) and float(value) == floorf(float(value)) and value >= minimum and value <= maximum
@@ -451,6 +535,16 @@ func apply_save(data: Variant) -> String:
 		return "Delivery timer does not match the incoming case."
 	if not data.get("day_closed") is bool:
 		return "Invalid day state."
+	if not data.get("backroom") is Dictionary or not data.get("shelf_age") is Dictionary:
+		return "Invalid backroom inventory."
+	for product in Catalog.IDS:
+		if not _whole(data.backroom.get(product), 0, BACKROOM_CAP) or not _whole(data.shelf_age.get(product), 0, 1000):
+			return "Invalid backroom or shelf age for " + product
+	if not _whole(data.get("damaged"), 0, 1) or not _whole(data.get("waste"), 0, 1000000000) or not _whole(data.get("waste_cost"), 0, 9000000000000):
+		return "Invalid waste count."
+	var damaged_id = data.get("damaged_product")
+	if not damaged_id is String or (int(data.damaged) == 0 and damaged_id != "") or (int(data.damaged) > 0 and not Catalog.PRODUCTS.has(damaged_id)):
+		return "Invalid damaged product."
 	for field in ["cash", "day", "opening_cash", "revenue", "cost_of_goods", "purchases", "sold", "walkouts", "next_order_id", "carried", "receiving", "incoming"]:
 		set(field, int(data[field]))
 	stocks = saved_stocks
@@ -471,6 +565,15 @@ func apply_save(data: Variant) -> String:
 	card_sales = int(data.card_sales)
 	cash_refunds = int(data.cash_refunds)
 	satisfaction = int(data.satisfaction)
+	backroom = {}
+	shelf_age = {}
+	for product in Catalog.IDS:
+		backroom[product] = int(data.backroom[product])
+		shelf_age[product] = int(data.shelf_age[product])
+	damaged = int(data.damaged)
+	damaged_product = str(data.damaged_product)
+	waste = int(data.waste)
+	waste_cost = int(data.waste_cost)
 	orders.clear()
 	is_open = false
 	last_report = daily_report() if data.day_closed else {}

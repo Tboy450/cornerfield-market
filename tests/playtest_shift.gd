@@ -26,6 +26,14 @@ func _run() -> void:
 	if not world.perform_action("receiving"):
 		_fail("could not collect delivery")
 		return
+	world.player.position = Vector3(-9.2, 0.3, 3.8)
+	if not world.perform_action("backroom") or world.state.backroom.beans != 12:
+		_fail("could not store the case in the backroom")
+		return
+	world.selected_product = "beans"
+	if not world.perform_action("backroom"):
+		_fail("could not take the case back from the backroom")
+		return
 	world.player.position = Vector3(-7, 0.3, 5.7)
 	if not world.perform_action("shelf"):
 		_fail("could not stock beans")

@@ -20,6 +20,8 @@ const GONDOLAS := [Vector2(-7, -4), Vector2(0, -4), Vector2(7, -4), Vector2(-7, 
 const SHOP_DOOR := Vector3(-1, 0.28, 10.8)
 const CHECKOUT_QUEUE := Vector3(5, 0.28, 8.15)
 const STAFF_BOARD := Vector3(-9.7, 1.15, 6.3)
+const BACKROOM := Vector3(-9.4, 1.1, 3.6)
+const WASTE_BIN := Vector3(-9.3, 0.9, 2.2)
 const CLERK_HOME := Vector3(-9.5, 0.28, 5.6)
 const QUEUE_STEP := 0.75
 var state = State.new()
@@ -280,6 +282,11 @@ func _build_fixtures() -> void:
 	staff_sign = _sign("", Vector3(-9.7, 1.7, 6.3), 26, 0.004)
 	staff_sign.rotation.y = PI / 2
 	targets.append({"id": "staff", "at": STAFF_BOARD, "label": "Hire stock clerk"})
+	_box(self, "BackroomRack", Vector3(-9.6, 0.9, 3.6), Vector3(0.7, 1.6, 1.4), Color("6d5a45"))
+	_sign("BACKROOM", Vector3(-9.2, 1.9, 3.6), 28, 0.004).billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	targets.append({"id": "backroom", "at": BACKROOM, "label": "Use the backroom"})
+	_box(self, "WasteBin", Vector3(-9.5, 0.45, 2.2), Vector3(0.55, 0.7, 0.55), Color("3d4a44"))
+	targets.append({"id": "waste", "at": WASTE_BIN, "label": "Discard damaged goods"})
 	hours_sign = _sign("", Vector3(0.9, 1.8, 8.7), 32, 0.005)
 	hours_sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	status_sign = _sign("OPEN", Vector3(-1.6, 2.35, 8.7), 42, 0.006)
@@ -767,6 +774,16 @@ func perform_action(id: String) -> bool:
 	if target.is_empty() or player.camera.global_position.distance_to(target.at) > 2.4:
 		return false
 	if target.has("product"):
+		if state.carried == 0:
+			var counted: Dictionary = state.count_shelf(target.product)
+			if counted.is_empty():
+				return false
+			var note := "Counted %s: shelf %d, backroom %d, age %d day(s)." % [
+				Catalog.PRODUCTS[target.product].short, counted.shelf, counted.backroom, counted.age]
+			if counted.damaged:
+				note += " One damaged unit was pulled. Discard it at the waste bin."
+			_message(note)
+			return true
 		var added = state.restock(target.product)
 		_message("Stocked %d %s." % [added, Catalog.PRODUCTS[target.product].short] if added > 0 else "Carry the matching case, and leave room on this shelf.")
 		return added > 0
@@ -777,6 +794,18 @@ func perform_action(id: String) -> bool:
 			return success
 		"checkout":
 			return begin_register_sale()
+		"backroom":
+			if state.carried > 0:
+				var stored = state.store_case()
+				_message("Stored the case in the backroom." if stored else "The backroom needs a full case and free space.")
+				return stored
+			var taken = state.take_backroom(selected_product)
+			_message("Took a case of %s from the backroom." % Catalog.PRODUCTS[selected_product].short if taken else "Select goods with a full case in the backroom, and empty your hands.")
+			return taken
+		"waste":
+			var discarded = state.discard_damaged()
+			_message("Discarded the damaged goods." if discarded else "No damaged goods to discard.")
+			return discarded
 		"staff":
 			if state.hire_clerk():
 				_sync_clerk()
@@ -836,6 +865,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		"next_day":
 			if state.next_day():
 				_clear_visitors()
+				if state.waste > 0:
+					_message("Overnight waste: %d unit(s), %s at cost." % [state.waste, _money(state.waste_cost)])
 				open_seconds = 0.0
 				_sync_clerk()
 				if state.day > 1:
