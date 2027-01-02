@@ -16,19 +16,8 @@ static func finish_sale(world) -> bool:
 		guard += 1
 	if world.pos.coupon_offered and not world.pos.coupon_applied:
 		world.pos_coupon()
-	if not world.pos_cash():
+	if not world.pos_cash() or not world.pos_exact_change():
 		return false
-	guard = 0
-	while world.pos.change_given < world.pos.change_due() and guard < 40:
-		var left: int = world.pos.change_due() - world.pos.change_given
-		var gave := false
-		for denom in Pos.DENOMS:
-			if denom <= left and world.pos_change(denom):
-				gave = true
-				break
-		if not gave:
-			return false
-		guard += 1
 	return world.pos_finish()
 
 static func run(check: Callable, directory: String) -> void:
@@ -38,7 +27,10 @@ static func run(check: Callable, directory: String) -> void:
 	check.call(pos.scan_next() and pos.void_last() and pos.unscanned() == 1, "Void puts the last scanned unit back")
 	check.call(pos.scan_next() and pos.choose_cash() and pos.tender == 500 and pos.change_due() == 351, "Cash tender uses the smallest bill that covers $1.49")
 	check.call(not pos.add_change(500) and pos.add_change(100) and pos.add_change(100) and pos.add_change(100), "Change cannot exceed the amount due")
-	check.call(pos.add_change(25) and pos.add_change(25) and pos.add_change(1) and pos.ready_to_finish(), "Exact change unlocks the cash sale")
+	check.call(pos.add_change(25) and pos.add_change(25) and pos.add_change(1) and pos.ready_to_finish(), "Counted change unlocks the cash sale")
+	var quick = Pos.new()
+	quick.start("Mara", [{"order_id": 3, "product": "beans", "quantity": 1, "unit_price": 149}], false, false, false)
+	check.call(quick.scan_next() and quick.choose_cash() and quick.give_exact_change() and quick.ready_to_finish() and quick.change_given == 351, "Exact change fills the amount due in one action")
 	var coupon = Pos.new()
 	coupon.start("Priya", [{"order_id": 2, "product": "soap", "quantity": 1, "unit_price": 299}], true, true, true)
 	check.call(coupon.scan_next() and coupon.apply_coupon() and coupon.total() == 269, "CORNER10 takes ten percent off after scanning")

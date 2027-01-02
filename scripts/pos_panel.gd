@@ -14,6 +14,7 @@ var card_button: Button
 var finish_button: Button
 var return_button: Button
 var close_button: Button
+var exact_button: Button
 var denom_row: HBoxContainer
 
 func setup(owner_store) -> void:
@@ -50,6 +51,7 @@ func setup(owner_store) -> void:
 	var finish_row = HBoxContainer.new()
 	finish_row.add_theme_constant_override("separation", 6)
 	column.add_child(finish_row)
+	exact_button = _button(finish_row, "Exact change", store.pos_exact_change)
 	finish_button = _button(finish_row, "Finish sale", store.pos_finish)
 	return_button = _button(finish_row, "Return last sale", store.pos_return)
 	close_button = _button(finish_row, "Close register", store.close_pos)
@@ -122,6 +124,7 @@ func refresh() -> void:
 	coupon_button.disabled = not store.pos_open or not pos.coupon_offered or pos.coupon_applied or pos.unscanned() > 0
 	cash_button.disabled = not store.pos_open or pos.unscanned() > 0 or pos.phase != "scanning"
 	card_button.disabled = cash_button.disabled
+	exact_button.disabled = not store.pos_open or pos.phase != "change"
 	finish_button.disabled = not store.pos_open or not pos.ready_to_finish()
 	return_button.disabled = store.pos_open or store.last_sale.is_empty()
 	for child in denom_row.get_children():

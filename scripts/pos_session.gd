@@ -113,6 +113,12 @@ func choose_card() -> bool:
 	change_given = 0
 	return true
 
+func give_exact_change() -> bool:
+	if phase != "change":
+		return false
+	change_given = change_due()
+	return true
+
 func ready_to_finish() -> bool:
 	if pay_method == "card":
 		return phase == "paid"

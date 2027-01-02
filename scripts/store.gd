@@ -914,7 +914,15 @@ func simulate(delta: float) -> void:
 	if not shopper_path.is_empty():
 		var waypoint = shopper_path[0]
 		_face_toward(shopper, waypoint)
-		shopper.position = shopper.position.move_toward(waypoint, delta * 1.8)
+		var next := shopper.position.move_toward(waypoint, delta * 1.8)
+		if _occupied_by_other(shopper, next):
+			var waited := float(shopper.get_meta("yield_time", 0.0)) + delta
+			shopper.set_meta("yield_time", waited)
+			if waited >= 0.8:
+				shopper.position = next
+		else:
+			shopper.set_meta("yield_time", 0.0)
+			shopper.position = next
 		if shopper.position.distance_to(waypoint) < 0.03:
 			shopper_path.pop_front()
 		return
@@ -1051,12 +1059,39 @@ func _face_toward(node: Node3D, waypoint: Vector3) -> void:
 	if node.position.distance_to(flat) > 0.02:
 		node.look_at(flat, Vector3.UP)
 
+func _occupied_by_other(node: Node3D, at: Vector3) -> bool:
+	var bodies: Array[Node3D] = []
+	if is_instance_valid(shopper):
+		bodies.append(shopper)
+	if is_instance_valid(clerk):
+		bodies.append(clerk)
+	for visitor in visitors:
+		if is_instance_valid(visitor.node):
+			bodies.append(visitor.node)
+	for other in bodies:
+		if other == node:
+			continue
+		var gap := Vector2(at.x - other.position.x, at.z - other.position.z).length()
+		var now := Vector2(node.position.x - other.position.x, node.position.z - other.position.z).length()
+		# Already overlapping walkers may step apart; a clear step may not enter someone else's space.
+		if gap < 0.48 and gap < now:
+			return true
+	return false
+
 func _step_path(node: Node3D, path: Array, delta: float, speed: float) -> bool:
 	if path.is_empty():
 		return true
 	var waypoint: Vector3 = path[0]
 	_face_toward(node, waypoint)
-	node.position = node.position.move_toward(waypoint, delta * speed)
+	var next := node.position.move_toward(waypoint, delta * speed)
+	if _occupied_by_other(node, next):
+		var waited := float(node.get_meta("yield_time", 0.0)) + delta
+		node.set_meta("yield_time", waited)
+		if waited < 0.8:
+			return false
+	else:
+		node.set_meta("yield_time", 0.0)
+	node.position = next
 	if node.position.distance_to(waypoint) < 0.03:
 		path.pop_front()
 	return path.is_empty()
@@ -1421,6 +1456,14 @@ func pos_card() -> bool:
 		return false
 	pos_panel.refresh()
 	_message("Card approved. Finish the sale.")
+	return true
+
+func pos_exact_change() -> bool:
+	if not pos_open or not pos.give_exact_change():
+		_message("Take cash before giving exact change.")
+		return false
+	pos_panel.refresh()
+	_message("Exact change given.")
 	return true
 
 func pos_change(denom: int) -> bool:
