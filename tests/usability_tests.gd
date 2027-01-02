@@ -54,6 +54,12 @@ static func run(check: Callable, directory: String) -> void:
 	stale.stocks.honey = 3
 	var upgraded = JSON.stringify(v2.save_data())
 	check.call(not v2.apply_save(stale).is_empty() and JSON.stringify(v2.save_data()) == upgraded, "A version-2 save that lists later goods is rejected without changes")
+	var v3 = State.new()
+	var from_main = Saves.load_into(v3, "res://tests/fixtures/save-v3.json")
+	check.call(from_main.ok and v3.cash == 49309 and v3.day == 2 and v3.stocks.beans == 11 and v3.stocks.honey == 4 and v3.prices.honey == 419, "A version-3 save from main keeps cash, day, stock and prices")
+	check.call(v3.save_data().version == State.SAVE_VERSION and v3.wages == 0 and not v3.clerk_hired and v3.cash_sales == 0 and v3.card_sales == 0 and not v3.till_open, "A version-3 save gains clerk and till fields without being refused")
+	var v3_path = directory.path_join("from-main-v3.json")
+	check.call(Saves.save(v3, v3_path).ok and Saves.load_into(State.new(), v3_path).ok, "A migrated version-3 save can be written and loaded again")
 	var preferences = Settings.new()
 	check.call(not preferences.set_value("ui_scale", 4) and not preferences.set_value("unknown", 1), "Unsupported settings and extreme scaling are rejected")
 	preferences.set_value("sensitivity", 0.0035)
