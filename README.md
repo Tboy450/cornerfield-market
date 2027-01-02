@@ -34,6 +34,7 @@ The scene prints `CORNERFIELD_SCENE_READY` and exits when started with `-- --ver
 | Backspace | Void the last scanned item |
 | C / K | Take cash or card at the register |
 | Enter | Finish a paid sale |
+| Exact change | On the register, fill the cash change due |
 | 1–4 | Select beans, oats, soap, honey |
 | B | Order a 12-unit case of the selected goods |
 | [ / ] | Lower or raise the selected price by 10¢ |
@@ -62,7 +63,37 @@ From day 2:
 - Checkout serves the front of the line. Shoppers who wait too long leave and return their goods.
 - The staff board by Receiving hires a stock clerk for $18.00. The clerk collects deliveries and stocks shelves while you run the floor, and waits if you are standing at Receiving. The hire lasts one day.
 
-Saves use `user://cornerfield-save.json`. Version 1–3 saves still load: later goods arrive empty, and clerk wages start at zero.
+Saves use `user://cornerfield-save.json`. Saves from `main` are version 3. This branch loads them, keeps cash, stock, prices and shelf layout, and writes version 5. Clerk wages, till totals and satisfaction start at zero.
+
+## Tests and CI
+
+Pull requests run `.github/workflows/godot-tests.yml`. Locally, from a folder whose parent can hold `builds/`:
+
+```bash
+godot --headless --path . --import
+godot --headless --path . --script res://tests/run_tests.gd
+godot --headless --path . -- --verify-prototype
+```
+
+## Windows export
+
+The Windows Desktop preset writes `../builds/CornerfieldMarket.exe`. Export templates must match the Godot editor version. A missing-template error means the templates were never installed, which matches the December 17 note.
+
+1. Install the same Godot version you will export with. This branch was checked with Godot 4.8.
+2. In the editor, open **Editor → Manage Export Templates** and download the templates for that version. Or download `Godot_v4.8-stable_export_templates.tpz` from the [Godot 4.8 release](https://github.com/godotengine/godot/releases/tag/4.8-stable) and install it from that dialog.
+3. From the project folder:
+
+```bash
+bash scripts/export-windows.sh
+```
+
+On Windows PowerShell, the same export is:
+
+```powershell
+godot --headless --path . --export-release "Windows Desktop" ..\builds\CornerfieldMarket.exe
+```
+
+The `.exe` is a local build artifact and is not committed.
 
 ## Project layout
 
