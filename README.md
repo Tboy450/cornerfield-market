@@ -54,8 +54,9 @@ Keys can be rebound from the pause menu. Esc, Tab, and F2 stay fixed.
 1. Select goods and order a case. Delivery takes four seconds.
 2. Collect the case at Receiving and stock the matching shelf.
 3. Open the store. At Checkout 01, open the till, scan the basket, and take payment.
-4. Close to review revenue, cost of goods, purchases, wages, and walkouts.
-5. Start the next day. Cash and unsold stock carry forward.
+4. Optional: store a full case in the backroom, count a shelf with empty hands, and discard damaged goods at the waste bin.
+5. Close to review revenue, cost of goods, purchases, wages, waste, and walkouts.
+6. Start the next day. Cash and unsold stock carry forward. Expired shelf goods are written off overnight.
 
 From day 2:
 
@@ -63,7 +64,9 @@ From day 2:
 - Checkout serves the front of the line. Shoppers who wait too long leave and return their goods.
 - The staff board by Receiving hires a stock clerk for $18.00. The clerk collects deliveries and stocks shelves while you run the floor, and waits if you are standing at Receiving. The hire lasts one day.
 
-Saves use `user://cornerfield-save.json`. Saves from `main` are version 3. This branch loads them, keeps cash, stock, prices and shelf layout, and writes version 5. Clerk wages, till totals and satisfaction start at zero.
+Saves use `user://cornerfield-save.json`. Saves from `main` are version 3. This branch loads them, keeps cash, stock, prices and shelf layout, and writes version 6. Clerk wages, till totals, backroom stock and waste start at zero.
+
+Honey lasts 2 days on the shelf, oats 3, and beans 4. Soap does not expire. A shelf on its last day can show one damaged unit when counted.
 
 ## Tests and CI
 

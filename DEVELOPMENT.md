@@ -28,6 +28,8 @@ This record separates what is playable now from what is still planned.
 - Store readability pass: entrance and receiving signs face the aisle, unused gondolas read as open fixtures, a waiting delivery shows a crate, shoppers pause briefly at a shelf and turn toward their path, and unchanged stock is not rebuilt on every HUD refresh.
 - Version-3 saves from `main` migrate to version 5. The register can give exact change in one action. Shoppers pause instead of walking through each other.
 - Pull requests run the headless Godot suite. Windows export steps are in `README.md`.
+- Backroom freight: a collected case can be stored, counted, and taken back out. Honey, oats and beans expire. Counting a last-day shelf can pull one damaged unit for the waste bin.
+- The GitHub Actions check did not start on the previous push because the account is locked for billing. The workflow itself is unchanged.
 
 ## Architecture
 
@@ -43,7 +45,7 @@ Money settles only in `retail_state.gd`, and only after the POS session is paid.
 
 ## Not yet built
 
-- Backroom storage, carts, stock counts, rotation, damage, and expiry
+- Carts, shelf rotation, shift schedules, maintenance, and cleanliness
 - Shift schedules, task boards, training, maintenance, and cleanliness
 - Store upgrades and longer demand progression
 - Shoppers avoiding each other
