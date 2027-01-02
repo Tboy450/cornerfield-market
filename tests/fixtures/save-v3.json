@@ -1,0 +1,23 @@
+{
+  "version": 3,
+  "shelf_assignments": {"beans": "beans", "oats": "oats", "soap": "soap", "honey": "honey"},
+  "cash": 49309,
+  "day": 2,
+  "opening_cash": 49309,
+  "revenue": 0,
+  "cost_of_goods": 0,
+  "purchases": 0,
+  "sold": 0,
+  "walkouts": 0,
+  "next_order_id": 3,
+  "stocks": {"beans": 11, "oats": 0, "soap": 0, "honey": 4},
+  "prices": {"beans": 149, "oats": 249, "soap": 299, "honey": 419},
+  "carried": 0,
+  "carried_product": "",
+  "receiving": 0,
+  "receiving_product": "",
+  "incoming": 0,
+  "incoming_product": "",
+  "delivery_seconds": 0.0,
+  "day_closed": false
+}

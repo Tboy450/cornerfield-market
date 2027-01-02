@@ -2,6 +2,7 @@ extends RefCounted
 const State = preload("res://scripts/retail_state.gd")
 const Catalog = preload("res://scripts/catalog.gd")
 const Saves = preload("res://scripts/save_store.gd")
+const PosTests = preload("res://tests/pos_tests.gd")
 
 static func _write(path: String, text: String) -> void:
 	var file = FileAccess.open(path, FileAccess.WRITE)
@@ -147,7 +148,7 @@ static func scene_checks(world, check: Callable, directory: String) -> void:
 		check.call(world.shopper_phase == "waiting_at_checkout" and world.shopper_product == product, "Shopper selects and reaches checkout for " + product)
 		check.call(world._money(world.state.prices[product]) in world.register_display.text, "Register display uses the actual basket total")
 		world.player.position = Vector3(3.7, 0.3, 6.2)
-		check.call(world.perform_action("checkout"), "Scene completes a typed-product purchase")
+		check.call(PosTests.finish_sale(world), "Scene completes a typed-product purchase")
 		check.call(Catalog.PRODUCTS[product].short in world.receipt_display.text, "Receipt shows the purchased product")
 		for step in range(300):
 			if not is_instance_valid(world.shopper):

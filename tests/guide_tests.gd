@@ -2,6 +2,7 @@ extends RefCounted
 const State = preload("res://scripts/retail_state.gd")
 const Guide = preload("res://scripts/first_day_guide.gd")
 const Settings = preload("res://scripts/player_settings.gd")
+const PosTests = preload("res://tests/pos_tests.gd")
 
 static func _key(world, code: Key) -> void:
 	var event = InputEventKey.new()
@@ -110,7 +111,7 @@ static func scene_checks(world, check: Callable, directory: String) -> void:
 	world.pause_menu.guide_toggle.button_pressed = true
 	world.persistence_enabled = false
 	world.player.position = Vector3(3.7, 0.3, 6.2)
-	world.perform_action("checkout")
+	PosTests.finish_sale(world)
 	check.call("7 OF 8" in world.guide_panel.heading.text and not world.guide_marker.visible, "Actual checkout advances the guide to closing")
 	world.state.close_store()
 	world._layout_hud()
